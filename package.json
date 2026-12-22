@@ -1,0 +1,24 @@
+{
+  "name": "any-listen-extension-music-downloader",
+  "version": "0.2.1",
+  "description": "Any Listen 音乐下载器扩展：解析 LX 音源链接并下载歌曲",
+  "license": "Apache-2.0",
+  "author": "",
+  "type": "module",
+  "scripts": {
+    "build": "extension-kit --build",
+    "typecheck": "tsc --noEmit -p tsconfig.app.json && tsc --noEmit -p tsconfig.isolate.json"
+  },
+  "dependencies": {
+    "message2call": "^2.0.3"
+  },
+  "devDependencies": {
+    "@any-listen/extension-kit": "^0.1.21",
+    "@electron/asar": "^4.3.4",
+    "@types/node": "^22.15.0",
+    "typescript": "^5.9.3"
+  },
+  "engines": {
+    "node": ">= 22"
+  }
+}

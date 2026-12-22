@@ -1,0 +1,518 @@
+import { ensureScriptsLoaded, getEnabledScriptIds, getLoadFailures } from './lx/manager'
+import { getMusicUrl, scripts } from './lx/runtime'
+import { getWySongsDetail, parseLineInput, searchWy, wySongToMusicInfo } from './netease'
+import type { WySong } from './netease'
+import { AUDIO_EXTENSIONS, MAX_AUDIO_SIZE, QUALITY_ORDER, USER_AGENT } from './shared/constants'
+import { app, configuration, console, dataConverter, request, t } from './shared/hostAPI'
+import { formatDisplaySize, formatInterval, sanitizeFileName } from './shared/utils'
+
+const PAGE_SIZE = 5
+const SEARCH_LIMIT = 10
+const MAX_SUMMARY_LINES = 15
+const DEFAULT_QUALITY = '320k'
+const DEFAULT_FILE_NAME_FORMAT = '{name} - {singer}'
+const DEFAULT_DOWNLOAD_DIR = '%USERPROFILE%\\Music\\AnyListen'
+
+interface DownloadConfig {
+  quality: string
+  fileNameFormat: string
+  downloadDir: string
+}
+
+let busy = false
+
+const notify = (message: string) => {
+  void app.showMessage(message, { modal: false }).catch(() => {})
+}
+
+const showModal = async (
+  title: string,
+  message: string,
+  buttons?: AnyListen_API.MessageButton[],
+  textSelect = false
+): Promise<number | null> => {
+  try {
+    const result = await app.showMessage(message, {
+      title,
+      modal: true,
+      textSelect,
+      buttons: buttons ?? [{ text: t('dialog.ok') }],
+    })
+    return typeof result === 'number' ? result : null
+  } catch (error) {
+    console.warn('show message box failed:', error)
+    return null
+  }
+}
+
+const showError = async (message: string) => {
+  await showModal(t('result.errorTitle'), message)
+}
+
+const promptInput = async (options: { title: string; prompt?: string; placeholder?: string; validateInput?: (value: string) => string }): Promise<string | null> => {
+  try {
+    const result = await app.showInputDialog({
+      title: options.title,
+      prompt: options.prompt,
+      placeholder: options.placeholder,
+      validateInput: async (value) => options.validateInput?.(value) ?? '',
+    })
+    const trimmed = typeof result === 'string' ? result.trim() : ''
+    return trimmed || null
+  } catch {
+    return null
+  }
+}
+
+const getDownloadConfig = async (): Promise<DownloadConfig> => {
+  const [quality, fileNameFormat, downloadDir] = await configuration.getConfigs<
+    [string | undefined, string | undefined, string | undefined]
+  >(['quality', 'fileNameFormat', 'downloadDir'])
+  return {
+    quality: quality || DEFAULT_QUALITY,
+    fileNameFormat: (fileNameFormat || '').trim() || DEFAULT_FILE_NAME_FORMAT,
+    downloadDir: (downloadDir === undefined ? DEFAULT_DOWNLOAD_DIR : downloadDir).trim(),
+  }
+}
+
+const guard = async (task: () => Promise<void>) => {
+  if (busy) {
+    notify(t('error.busy'))
+    return
+  }
+  busy = true
+  try {
+    await task()
+  } catch (error) {
+    console.error(error)
+    await showError((error as Error).message || String(error))
+  } finally {
+    busy = false
+  }
+}
+
+const getUrlExt = (url: string): string | null => {
+  const match = /\.([a-z0-9]{2,5})(?:[?#]|$)/i.exec(url)
+  const ext = match?.[1]?.toLowerCase() ?? ''
+  return (AUDIO_EXTENSIONS as readonly string[]).includes(ext) ? ext : null
+}
+
+const resolveDownload = async (musicInfo: AnyListen_API.MusicInfoOnline, quality: string) => {
+  const result = await getMusicUrl(musicInfo, quality)
+  const ext = getUrlExt(result.url) ?? (result.quality.startsWith('flac') ? 'flac' : 'mp3')
+  return {
+    ...result,
+    ext,
+  }
+}
+
+const fetchAudio = async (url: string): Promise<{ base64: string; size: number }> => {
+  const resp = await request(url, {
+    needRaw: true,
+    timeout: 300_000,
+    headers: { 'User-Agent': USER_AGENT },
+  })
+  if (!resp.statusCode || resp.statusCode < 200 || resp.statusCode >= 300) {
+    throw new Error(`HTTP ${resp.statusCode ?? 'unknown'}`)
+  }
+  const contentType = String(resp.headers['content-type'] ?? '').toLowerCase()
+  if (contentType.includes('json') || contentType.includes('html') || contentType.includes('xml') || contentType.startsWith('text/')) {
+    throw new Error(t('error.invalidAudioResponse', { message: contentType.split(';')[0] || 'text' }))
+  }
+  const raw = resp.raw
+  if (!raw || !raw.byteLength) throw new Error(t('error.invalidAudioResponse', { message: 'empty body' }))
+  if (raw.byteLength > MAX_AUDIO_SIZE) {
+    throw new Error(t('error.audioTooLarge', { size: formatDisplaySize(raw.byteLength / 1024 / 1024) }))
+  }
+  const base64 = await dataConverter(raw, 'base64')
+  return {
+    base64,
+    size: raw.byteLength,
+  }
+}
+
+const buildBaseName = (musicInfo: AnyListen_API.MusicInfoOnline, format: string): string => {
+  const rawName = format
+    .replace(/\{name\}/g, musicInfo.name)
+    .replace(/\{singer\}/g, musicInfo.singer)
+    .replace(/\{album\}/g, musicInfo.meta.albumName ?? '')
+  return sanitizeFileName(rawName)
+}
+
+const pickSongByKeyword = async (keyword: string): Promise<AnyListen_API.MusicInfoOnline | null> => {
+  notify(t('toast.searching', { keyword }))
+  let list: WySong[]
+  try {
+    const result = await searchWy(keyword, SEARCH_LIMIT, 0)
+    list = result.list
+  } catch (error) {
+    throw new Error(t('error.searchFailed', { message: (error as Error).message }))
+  }
+  if (!list.length) {
+    await showModal(t('dialog.selectTitle'), t('error.searchEmpty', { keyword }))
+    return null
+  }
+  const allPage = Math.ceil(list.length / PAGE_SIZE)
+  let page = 0
+  while (true) {
+    const pageItems = list.slice(page * PAGE_SIZE, (page + 1) * PAGE_SIZE)
+    const body =
+      t('dialog.selectBody', { keyword, page: page + 1, allPage }) +
+      '\n' +
+      pageItems
+        .map((item, index) =>
+          t('dialog.selectItem', {
+            index: index + 1,
+            name: item.name,
+            singer: item.singers.join(' / ') || '未知歌手',
+            album: item.albumName || '未知专辑',
+            interval: formatInterval(item.durationMs) ?? '--:--',
+          })
+        )
+        .join('\n')
+    const hasNext = page < allPage - 1
+    const buttons: AnyListen_API.MessageButton[] = pageItems.map((_, index) => ({ text: String(index + 1) }))
+    if (hasNext) buttons.push({ text: t('dialog.nextPage') })
+    buttons.push({ text: t('dialog.cancel') })
+
+    const index = await showModal(t('dialog.selectTitle'), body, buttons)
+    if (index == null || index < 0) return null
+    if (hasNext && index === pageItems.length) {
+      page++
+      continue
+    }
+    if (index >= pageItems.length) return null
+    return wySongToMusicInfo(pageItems[index])
+  }
+}
+
+const downloadToFile = async (musicInfo: AnyListen_API.MusicInfoOnline, config: DownloadConfig) => {
+  notify(t('toast.resolving', { name: musicInfo.name, singer: musicInfo.singer }))
+  const resolved = await resolveDownload(musicInfo, config.quality).catch((error) => {
+    throw new Error(t('error.resolveUrlFailed', { name: musicInfo.name, message: (error as Error).message }))
+  })
+  const fileName = `${buildBaseName(musicInfo, config.fileNameFormat)}.${resolved.ext}`
+  const vdir = await app.showSaveDialog({
+    title: t('dialog.saveTitle'),
+    saveLabel: t('dialog.saveLabel'),
+    defaultFileName: fileName,
+    filters: { 音频文件: [...AUDIO_EXTENSIONS] },
+  })
+  if (!vdir) return null
+
+  notify(t('toast.downloading', { index: 1, total: 1, name: musicInfo.name, singer: musicInfo.singer }))
+  const audio = await fetchAudio(resolved.url).catch((error) => {
+    throw new Error(t('error.downloadFailed', { name: musicInfo.name, message: (error as Error).message }))
+  })
+  const savePath = await app.writeSaveDialogFile(vdir, '', audio.base64, 'base64').catch((error) => {
+    throw new Error(t('error.saveFailed', { message: (error as Error).message }))
+  })
+  console.log(
+    `[download] ${musicInfo.name} - ${musicInfo.singer} (${resolved.quality}, ${resolved.scriptName}) -> ${savePath} (${formatDisplaySize(audio.size / 1024 / 1024)}MB)`
+  )
+  return savePath
+}
+
+const ensureReady = async (): Promise<boolean> => {
+  await ensureScriptsLoaded()
+  if (scripts.length) return true
+  const failures = getLoadFailures()
+  await showError(
+    failures.length
+      ? `${t('error.scriptsAllFailed')}\n\n${failures
+          .map((failure) => t('cmd.testSourcesFailedLine', { name: failure.name, message: failure.message }))
+          .join('\n')}`
+      : t('error.noEnabledScripts')
+  )
+  return false
+}
+
+const runDownloadSong = async () => {
+  const input = await promptInput({
+    title: t('dialog.searchSongTitle'),
+    prompt: t('dialog.searchSongPrompt'),
+    placeholder: t('dialog.searchSongPlaceholder'),
+    validateInput: (value) => (value.trim() ? '' : t('error.emptyInput')),
+  })
+  if (!input) return
+
+  const config = await getDownloadConfig()
+  const parsed = await parseLineInput(input)
+
+  if (!(await ensureReady())) return
+
+  let musicInfo: AnyListen_API.MusicInfoOnline | null
+  if (parsed.id) {
+    const songs = await getWySongsDetail([parsed.id])
+    if (!songs.length) {
+      await showError(t('error.songNotFound', { id: parsed.id }))
+      return
+    }
+    musicInfo = wySongToMusicInfo(songs[0])
+  } else {
+    musicInfo = await pickSongByKeyword(parsed.keyword)
+  }
+  if (!musicInfo) return
+
+  const savePath = await downloadToFile(musicInfo, config)
+  if (!savePath) return
+  await showModal(t('result.successTitle'), t('result.successBody', { path: savePath }), undefined, true)
+}
+
+interface BatchEntry {
+  label: string
+  song?: WySong
+  error?: string
+}
+
+const runDownloadSongs = async () => {
+  const input = await promptInput({
+    title: t('dialog.batchTitle'),
+    prompt: t('dialog.batchPrompt'),
+    placeholder: t('dialog.batchPlaceholder'),
+    validateInput: (value) => (value.trim() ? '' : t('error.emptyInput')),
+  })
+  if (!input) return
+
+  const rawEntries = input
+    .split(/[;；\n]+/)
+    .map((item) => item.trim())
+    .filter(Boolean)
+  if (!rawEntries.length) {
+    await showError(t('error.noValidEntries'))
+    return
+  }
+
+  const config = await getDownloadConfig()
+  if (!(await ensureReady())) return
+
+  const entries: BatchEntry[] = []
+  const idEntryIndexes: Array<{ index: number; id: number }> = []
+  for (const rawEntry of rawEntries) {
+    const parsed = await parseLineInput(rawEntry)
+    const entry: BatchEntry = { label: parsed.keyword || rawEntry }
+    if (parsed.id) idEntryIndexes.push({ index: entries.length, id: parsed.id })
+    entries.push(entry)
+  }
+
+  if (idEntryIndexes.length) {
+    try {
+      const songs = await getWySongsDetail(idEntryIndexes.map((item) => item.id))
+      const songMap = new Map<number, WySong>()
+      for (const song of songs) songMap.set(song.id, song)
+      for (const item of idEntryIndexes) {
+        const song = songMap.get(item.id)
+        if (song) entries[item.index].song = song
+        else entries[item.index].error = t('error.songNotFound', { id: item.id })
+      }
+    } catch (error) {
+      for (const item of idEntryIndexes) entries[item.index].error = (error as Error).message
+    }
+  }
+
+  const dirVdir = await app.showSaveDialog({
+    title: t('dialog.saveFolderTitle'),
+    saveLabel: t('dialog.saveFolderLabel'),
+    canSelectFolder: true,
+  })
+  if (!dirVdir) return
+
+  let okCount = 0
+  let failCount = 0
+  const summaryLines: string[] = []
+  const batchConfig = await getDownloadConfig()
+  for (let i = 0; i < entries.length; i++) {
+    const entry = entries[i]
+    const total = entries.length
+    try {
+      if (entry.error) throw new Error(entry.error)
+      if (!entry.song) {
+        notify(t('toast.searching', { keyword: entry.label }))
+        const searchResult = await searchWy(entry.label, 1, 0)
+        if (!searchResult.list.length) throw new Error(t('error.searchEmpty', { keyword: entry.label }))
+        entry.song = searchResult.list[0]
+      }
+      const song = entry.song
+      const musicInfo = wySongToMusicInfo(song)
+      const resolved = await resolveDownload(musicInfo, batchConfig.quality)
+      notify(t('toast.downloading', { index: i + 1, total, name: musicInfo.name, singer: musicInfo.singer }))
+      const audio = await fetchAudio(resolved.url)
+      const fileName = `${buildBaseName(musicInfo, batchConfig.fileNameFormat)}.${resolved.ext}`
+      const savePath = await app.writeSaveDialogFile(dirVdir, fileName, audio.base64, 'base64').catch((error) => {
+        throw new Error(t('error.saveFailed', { message: (error as Error).message }))
+      })
+      console.log(
+        `[download] (${i + 1}/${total}) ${musicInfo.name} - ${musicInfo.singer} (${resolved.quality}, ${resolved.scriptName}) -> ${savePath} (${formatDisplaySize(audio.size / 1024 / 1024)}MB)`
+      )
+      okCount++
+      summaryLines.push(t('result.batchOkLine', { name: `${musicInfo.name} - ${musicInfo.singer}` }))
+    } catch (error) {
+      failCount++
+      const message = (error as Error).message
+      console.error(`[download] (${i + 1}/${total}) ${entry.label} failed: ${message}`)
+      summaryLines.push(t('result.batchFailLine', { name: entry.label, message }))
+    }
+  }
+
+  const lines = summaryLines.slice(0, MAX_SUMMARY_LINES)
+  if (summaryLines.length > MAX_SUMMARY_LINES) {
+    lines.push(t('result.batchMoreLines', { count: summaryLines.length - MAX_SUMMARY_LINES }))
+  }
+  const body = `${t('result.batchSummary', { ok: okCount, fail: failCount })}\n\n${lines.join('\n')}`
+  await showModal(t('result.batchTitle'), body, undefined, true)
+}
+
+export const downloadSongCommand = async () => {
+  await guard(runDownloadSong)
+}
+
+export const downloadSongsCommand = async () => {
+  await guard(runDownloadSongs)
+}
+
+const normalizeQuality = (value: unknown): string | null => {
+  return typeof value === 'string' && (QUALITY_ORDER as readonly string[]).includes(value) ? value : null
+}
+
+const normalizeIncomingMusicInfo = (input: unknown): AnyListen_API.MusicInfoOnline | null => {
+  if (!input || typeof input !== 'object') return null
+  const raw = input as Record<string, any>
+  const name = typeof raw.name === 'string' ? raw.name.trim() : ''
+  if (!name) return null
+  const meta = raw.meta && typeof raw.meta === 'object' ? (raw.meta as Record<string, any>) : {}
+  const source = typeof meta.source === 'string' ? meta.source : ''
+  const musicId = meta.musicId == null ? '' : String(meta.musicId)
+  const qualitys = meta.qualitys && typeof meta.qualitys === 'object' ? meta.qualitys : undefined
+  const now = Date.now()
+  return {
+    id: typeof raw.id === 'string' && raw.id ? raw.id : `${source || 'wy'}_${musicId}`,
+    name,
+    singer: typeof raw.singer === 'string' ? raw.singer : '',
+    interval: typeof raw.interval === 'string' ? raw.interval : null,
+    isLocal: false,
+    meta: {
+      musicId,
+      albumName: typeof meta.albumName === 'string' ? meta.albumName : '',
+      albumId: meta.albumId == null ? undefined : String(meta.albumId),
+      picUrl: typeof meta.picUrl === 'string' ? meta.picUrl : null,
+      createTime: now,
+      updateTime: now,
+      posTime: now,
+      source,
+      ...(qualitys ? { qualitys } : {}),
+    },
+  } as AnyListen_API.MusicInfoOnline
+}
+
+// 列表按钮兜底：只有歌名/歌手（没带音乐 ID）时，用网易云搜索补全
+const fillWyIdByKeyword = async (musicInfo: AnyListen_API.MusicInfoOnline) => {
+  if (musicInfo.meta.source && musicInfo.meta.source !== 'wy') {
+    throw new Error(t('error.noSourceForSong'))
+  }
+  const keyword = musicInfo.singer ? `${musicInfo.name} - ${musicInfo.singer}` : musicInfo.name
+  const { list } = await searchWy(keyword, 5, 0)
+  if (!list.length) throw new Error(t('error.searchEmpty', { keyword }))
+  const full = wySongToMusicInfo(list[0])
+  musicInfo.id = full.id
+  musicInfo.meta.musicId = full.meta.musicId
+  musicInfo.meta.source = 'wy'
+  if (!musicInfo.meta.albumName) musicInfo.meta.albumName = full.meta.albumName
+  if (!musicInfo.meta.picUrl) musicInfo.meta.picUrl = full.meta.picUrl
+  if (!musicInfo.meta.qualitys) musicInfo.meta.qualitys = full.meta.qualitys
+}
+
+const noSourceError = (): Error => {
+  const failures = getLoadFailures()
+  if (failures.length && !scripts.length) {
+    return new Error(
+      `${t('error.scriptsAllFailed')}\n${failures
+        .map((failure) => t('cmd.testSourcesFailedLine', { name: failure.name, message: failure.message }))
+        .join('\n')}`
+    )
+  }
+  return new Error(t('error.noEnabledScripts'))
+}
+
+// 供歌曲列表的下载按钮调用：传入选定音质，直接写入默认下载目录
+export const downloadMusicCommand = async (input: unknown, qualityArg?: unknown, dirArg?: unknown) => {
+  // 宿主把调用参数整体作为第一个参数传入，这里兼容两种形态
+  const rawInput = Array.isArray(input) ? input[0] : input
+  const rawQuality = qualityArg ?? (Array.isArray(input) ? input[1] : undefined)
+  const rawDir = dirArg ?? (Array.isArray(input) ? input[2] : undefined)
+  const musicInfo = normalizeIncomingMusicInfo(rawInput)
+  if (!musicInfo) throw new Error(t('error.invalidMusicInfo'))
+  const config = await getDownloadConfig()
+  // 批量下载可临时指定文件夹，不写入扩展设置；未指定时用默认下载目录
+  const targetDir = typeof rawDir === 'string' && rawDir.trim() ? rawDir.trim() : config.downloadDir
+  const quality = normalizeQuality(rawQuality) ?? normalizeQuality(config.quality) ?? DEFAULT_QUALITY
+  await ensureScriptsLoaded()
+  if (!scripts.length) throw noSourceError()
+  if (!musicInfo.meta.musicId) await fillWyIdByKeyword(musicInfo)
+
+  let resolved: Awaited<ReturnType<typeof resolveDownload>>
+  try {
+    resolved = await resolveDownload(musicInfo, quality)
+  } catch (error) {
+    throw new Error(t('error.resolveUrlFailed', { name: musicInfo.name, message: (error as Error).message }))
+  }
+  const fileName = `${buildBaseName(musicInfo, config.fileNameFormat)}.${resolved.ext}`
+  let audio: { base64: string; size: number }
+  try {
+    audio = await fetchAudio(resolved.url)
+  } catch (error) {
+    throw new Error(t('error.downloadFailed', { name: musicInfo.name, message: (error as Error).message }))
+  }
+
+  let savePath: string
+  if (targetDir) {
+    savePath = await app.writeSaveDialogFile(targetDir, fileName, audio.base64, 'base64').catch((error) => {
+      throw new Error(t('error.saveFailed', { message: (error as Error).message }))
+    })
+  } else {
+    const vdir = await app.showSaveDialog({
+      title: t('dialog.saveTitle'),
+      saveLabel: t('dialog.saveLabel'),
+      defaultFileName: fileName,
+      filters: { 音频文件: [...AUDIO_EXTENSIONS] },
+    })
+    if (!vdir) throw new Error(t('error.downloadCanceled'))
+    savePath = await app.writeSaveDialogFile(vdir, '', audio.base64, 'base64').catch((error) => {
+      throw new Error(t('error.saveFailed', { message: (error as Error).message }))
+    })
+  }
+  console.log(
+    `[download] ${musicInfo.name} - ${musicInfo.singer} (${resolved.quality}, ${resolved.scriptName}) -> ${savePath} (${formatDisplaySize(audio.size / 1024 / 1024)}MB)`
+  )
+  return {
+    path: savePath,
+    fileName,
+    quality: resolved.quality,
+    size: audio.size,
+  }
+}
+
+export const testSourcesCommand = async () => {
+  await ensureScriptsLoaded()
+  const enabledIds = await getEnabledScriptIds()
+  if (!enabledIds.length) {
+    await showModal(t('cmd.testSourcesTitle'), t('cmd.testSourcesEmpty'))
+    return
+  }
+  const lines = scripts.map((script) => {
+    const sources = script.sources
+      ? Object.entries(script.sources)
+          .map(([source, qualities]) => `${source}(${qualities.join('/')})`)
+          .join('; ')
+      : t('cmd.testSourcesNotInited')
+    return t('cmd.testSourcesLine', { name: script.info.name || script.info.fileName, sources })
+  })
+  for (const failure of getLoadFailures()) {
+    lines.push(t('cmd.testSourcesFailedLine', { name: failure.name, message: failure.message }))
+  }
+  await showModal(
+    t('cmd.testSourcesTitle'),
+    t('cmd.testSourcesBody', { count: enabledIds.length, list: lines.join('\n') || t('cmd.testSourcesEmpty') }),
+    undefined,
+    true
+  )
+}

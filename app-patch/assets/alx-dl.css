@@ -1,0 +1,390 @@
+/* alx-downloader: song list download button + quality dialog */
+.alx-dl-btn {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: 1.6rem;
+  height: 1.6rem;
+  padding: 0.3125rem;
+  font-size: 0.875rem;
+  color: var(--color-button-font, #666);
+  cursor: pointer;
+  background-color: transparent;
+  border: none;
+  border-radius: 0.1875rem;
+  transition: background-color 0.4s ease-in-out, color 0.2s ease;
+}
+
+.alx-dl-btn:hover {
+  color: var(--color-primary-font, #3b9cff);
+  background-color: var(--color-button-background-hover, rgb(128 128 128 / 15%));
+}
+
+.alx-dl-btn:active {
+  background-color: var(--color-button-background-active, rgb(128 128 128 / 25%));
+}
+
+.alx-dl-btn svg {
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  fill: currentcolor;
+}
+
+.alx-dl-mask {
+  position: fixed;
+  inset: 0;
+  z-index: 99998;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background-color: rgb(0 0 0 / 35%);
+}
+
+.alx-dl-panel {
+  box-sizing: border-box;
+  width: 340px;
+  max-width: calc(100vw - 32px);
+  overflow: hidden;
+  font-size: 13px;
+  color: var(--color-font, #222);
+  background-color: var(--color-content-background, #fff);
+  border-radius: 6px;
+  box-shadow: 0 4px 24px rgb(0 0 0 / 28%);
+}
+
+.alx-dl-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 10px 14px 8px;
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.alx-dl-close {
+  padding: 2px 6px;
+  font-size: 18px;
+  line-height: 1;
+  color: var(--color-font-label, #888);
+  cursor: pointer;
+  background: transparent;
+  border: none;
+  border-radius: 4px;
+}
+
+.alx-dl-close:hover {
+  background-color: var(--color-primary-background-hover, rgb(128 128 128 / 15%));
+}
+
+.alx-dl-song {
+  padding: 0 14px 10px;
+  border-bottom: 1px solid var(--color-primary-light-100-alpha-400, rgb(128 128 128 / 15%));
+}
+
+.alx-dl-songname {
+  font-size: 15px;
+  font-weight: 600;
+  word-break: break-all;
+}
+
+.alx-dl-songmeta {
+  margin-top: 4px;
+  font-size: 12px;
+  color: var(--color-font-label, #888);
+  word-break: break-all;
+}
+
+.alx-dl-body {
+  padding: 10px 14px 12px;
+}
+
+.alx-dl-label {
+  margin-bottom: 6px;
+  font-size: 12px;
+  color: var(--color-font-label, #888);
+}
+
+.alx-dl-quality {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  width: 100%;
+  padding: 9px 12px;
+  margin-bottom: 8px;
+  font-size: 13px;
+  color: var(--color-button-font, #333);
+  text-align: left;
+  cursor: pointer;
+  background-color: var(--color-button-background, #f0f0f0);
+  border: none;
+  border-radius: 4px;
+  transition: background-color 0.2s ease;
+}
+
+.alx-dl-quality:hover:not(:disabled) {
+  background-color: var(--color-button-background-hover, #e4e4e4);
+}
+
+.alx-dl-quality:active:not(:disabled) {
+  background-color: var(--color-button-background-active, #dcdcdc);
+}
+
+.alx-dl-quality:disabled {
+  cursor: default;
+  opacity: 0.5;
+}
+
+.alx-dl-quality .alx-dl-size {
+  flex: none;
+  margin-left: 8px;
+  font-size: 12px;
+  color: var(--color-font-label, #888);
+}
+
+.alx-dl-status {
+  margin-top: 2px;
+  font-size: 12px;
+  color: var(--color-primary-font, #3b9cff);
+}
+
+.alx-dl-err {
+  margin-top: 6px;
+  font-size: 12px;
+  color: #e5484d;
+  word-break: break-all;
+  white-space: pre-wrap;
+}
+
+.alx-dl-foot {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  padding: 8px 14px 10px;
+  font-size: 12px;
+  color: var(--color-font-label, #888);
+  border-top: 1px solid var(--color-primary-light-100-alpha-400, rgb(128 128 128 / 15%));
+}
+
+.alx-dl-dir {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.alx-dl-link {
+  flex: none;
+  padding: 0;
+  font-size: 12px;
+  color: var(--color-primary-font, #3b9cff);
+  cursor: pointer;
+  background: transparent;
+  border: none;
+}
+
+.alx-dl-link:hover {
+  text-decoration: underline;
+}
+
+.alx-dl-toast {
+  position: fixed;
+  bottom: 72px;
+  left: 50%;
+  z-index: 99999;
+  box-sizing: border-box;
+  max-width: 72vw;
+  padding: 9px 16px;
+  font-size: 13px;
+  line-height: 1.45;
+  color: var(--color-font, #222);
+  word-break: break-all;
+  white-space: pre-wrap;
+  pointer-events: none;
+  background: var(--color-content-background, #fff);
+  border-radius: 6px;
+  box-shadow: 0 2px 10px rgb(0 0 0 / 22%);
+  transform: translateX(-50%);
+  transition: opacity 0.25s ease, transform 0.25s ease;
+}
+
+.alx-dl-toast.alx-dl-hide {
+  opacity: 0;
+  transform: translate(-50%, 8px);
+}
+
+.alx-dl-toast.alx-dl-toast-err {
+  color: #e5484d;
+}
+/* ===== 批量下载 ===== */
+.alx-dl-batchbtn {
+  display: inline-flex;
+  flex: none;
+  gap: 0.25rem;
+  align-items: center;
+  justify-content: center;
+  padding: 8px 12px;
+  font-size: 14px;
+  color: var(--btn-font, var(--color-button-font));
+  cursor: pointer;
+  background-color: var(--color-button-background);
+  border: none;
+  border-radius: 0.1875rem;
+  transition: background-color 0.3s ease, color 0.2s ease;
+}
+
+.alx-dl-batchbtn[data-size='mini'] {
+  padding: 2.5px 8px;
+  font-size: 12px;
+}
+
+.alx-dl-batchbtn:hover {
+  background-color: var(--color-button-background-hover);
+}
+
+.alx-dl-batchbtn.alx-dl-on {
+  color: var(--color-primary-font, #3b9cff);
+}
+
+.alx-dl-batchbtn svg {
+  width: 1.05em;
+  height: 1.05em;
+  fill: currentcolor;
+}
+
+.alx-dl-check {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: 16px;
+  height: 16px;
+  color: #fff;
+  cursor: pointer;
+  background-color: transparent;
+  border: 1.5px solid var(--color-font-label, #999);
+  border-radius: 3px;
+  transition: background-color 0.15s ease, border-color 0.15s ease;
+}
+
+.alx-dl-check:hover {
+  border-color: var(--color-primary, #4f62d0);
+}
+
+.alx-dl-check svg {
+  display: none;
+  width: 12px;
+  height: 12px;
+  fill: currentcolor;
+}
+
+.alx-dl-check.alx-dl-checked {
+  background-color: var(--color-primary, #4f62d0);
+  border-color: var(--color-primary, #4f62d0);
+}
+
+.alx-dl-check.alx-dl-checked svg {
+  display: block;
+}
+
+.my-list li > .container.alx-dl-row-selected {
+  background-color: var(--color-primary-background-hover, rgb(79 98 208 / 12%)) !important;
+}
+
+.alx-dl-batchbar {
+  position: fixed;
+  bottom: 76px;
+  left: 50%;
+  z-index: 99990;
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  padding: 8px 12px;
+  font-size: 13px;
+  color: var(--color-font, #222);
+  background: var(--color-content-background, #fff);
+  border-radius: 8px;
+  box-shadow: 0 4px 18px rgb(0 0 0 / 25%);
+  transform: translateX(-50%);
+}
+
+.alx-dl-batchbar-info {
+  margin-right: 4px;
+  white-space: nowrap;
+}
+
+.alx-dl-bbtn {
+  padding: 6px 12px;
+  font-size: 13px;
+  color: var(--color-font, #222);
+  white-space: nowrap;
+  cursor: pointer;
+  background-color: var(--color-button-background, #eee);
+  border: none;
+  border-radius: 4px;
+  transition: background-color 0.2s ease, opacity 0.2s ease;
+}
+
+.alx-dl-bbtn:hover:not(:disabled) {
+  background-color: var(--color-button-background-hover, #e2e2e2);
+}
+
+.alx-dl-bbtn:disabled {
+  cursor: default;
+  opacity: 0.45;
+}
+
+.alx-dl-bbtn-primary {
+  color: #fff;
+  background-color: var(--color-primary, #4f62d0);
+}
+
+.alx-dl-bbtn-primary:hover:not(:disabled) {
+  background-color: var(--color-primary-dark-100, #4658bb);
+}
+
+.alx-dl-panel-wide {
+  width: 400px;
+}
+
+.alx-dl-progress {
+  height: 6px;
+  margin: 4px 0 8px;
+  overflow: hidden;
+  background-color: var(--color-primary-light-100-alpha-400, rgb(128 128 128 / 18%));
+  border-radius: 3px;
+}
+
+.alx-dl-progress-bar {
+  width: 0;
+  height: 100%;
+  background-color: var(--color-primary, #4f62d0);
+  border-radius: 3px;
+  transition: width 0.25s ease;
+}
+
+.alx-dl-plist {
+  max-height: 132px;
+  margin-top: 6px;
+  overflow-y: auto;
+  font-size: 12px;
+  line-height: 1.55;
+  color: var(--color-font-label, #888);
+  word-break: break-all;
+}
+
+.alx-dl-pline.alx-dl-fail {
+  color: #e5484d;
+}
+
+.alx-dl-link:disabled,
+.alx-dl-close:disabled {
+  cursor: default;
+  opacity: 0.4;
+}
+
+.alx-dl-stop {
+  color: #e5484d;
+}
