@@ -1,17 +1,17 @@
 # 音乐下载器（Any Listen 扩展）
 
-给 Any Listen 加上下载歌曲的能力。可随时安装、停用、卸载，不依赖洛雪音乐本体。
+给 [Any Listen](https://github.com/any-listen/any-listen) 加上下载歌曲的能力：歌曲列表单曲下载、批量勾选下载、默认下载目录、按最高音质自动降级。可随时安装、停用、卸载，不依赖洛雪音乐本体。
 
 - 扩展 ID：`music-downloader`
 - 版本：0.2.1
 - 适配引擎：Any Listen 1.3.1+（0.11.x）
-- 安装包：`build/music-downloader_v0.2.1.alix`
+- 安装包：`build/music-downloader_v0.2.1.alix`（在 Releases 下载，或本地 `npm run build` 生成）
 
 ## 安装
 
-1. Any Listen → 扩展页 → 右上角「从 ALIX 安装…」
-2. 选 `build/music-downloader_v0.2.1.alix`（已装旧版直接覆盖安装）
-3. 安装后启用
+1. 下载 `music-downloader_v*.alix`（Releases 里）或本地构建后的 `build/music-downloader_v0.2.1.alix`
+2. Any Listen → 扩展页 → 右上角「从 ALIX 安装…」，选中该文件（已装旧版直接覆盖安装）
+3. 安装后启用，首次使用需按「导入音源」一节导入至少一个支持网易云（wy）的 LX 音源脚本
 
 歌曲列表里的下载按钮需要配合 `app-patch/` 里的界面补丁，见下一节。
 
@@ -36,7 +36,7 @@ node app-patch/apply-patch.mjs --revert   # 还原成原版 app.asar
 # 自定义安装目录：--app="D:\你的路径\any-listen"
 ```
 
-- 原版备份在 `resources/app.asar.alx-bak`，脚本默认安装目录是 `D:\ruanjian\lxmusic\anylisten\any-listen`。
+- 原版备份在 `resources/app.asar.alx-bak`；默认安装目录是 `D:\ruanjian\lxmusic\anylisten\any-listen`，装在其他位置请加 `--app="你的 any-listen 目录"`。脚本依赖 `@electron/asar`（已在 devDependencies，先 `npm install`）。
 - 补丁做两件事：`dist/view-main/index.html` 注入 `alx-dl.js` / `alx-dl.css`；`dist/electron/extension-service.worker.js` 的 `writeSaveBoxFile` 允许直接写绝对路径（支持 `~` 和 `%USERPROFILE%` 这类环境变量）并自动建目录。
 - **Any Listen 升级后会覆盖 `app.asar`，列表按钮会消失，重新运行一次 `apply-patch.mjs` 即可**（扩展本身和配置不受影响）。
 
@@ -96,6 +96,12 @@ node scripts/e2e-test.mjs     # Node 端全流程验证（真实加载本机 LX 
 
 - 列表按钮依赖 `app.asar` 补丁，不用补丁时扩展只有设置页按钮和命令面板入口。
 - 宿主把命令参数整体塞进第一个实参，`downloadMusic` 已兼容包装与展开两种形态。
+
+## 致谢与声明
+
+- 音源隔离环境复刻自官方 [any-listen-extension-lx-api-source-loader](https://github.com/any-listen)，遵循 Apache-2.0。
+- 扩展基于 [@any-listen/extension-kit](https://github.com/any-listen/extension-kit) 构建。
+- 下载直链由用户自行导入的 LX 音源脚本提供，本项目不存储、不分发任何音频文件；仅供学习交流，请勿用于商业用途。
 
 ## 许可
 
