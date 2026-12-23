@@ -3,7 +3,7 @@
   "version": "0.2.1",
   "description": "Any Listen 音乐下载器扩展：解析 LX 音源链接并下载歌曲",
   "license": "Apache-2.0",
-  "author": "",
+  "author": "kyyx027",
   "type": "module",
   "scripts": {
     "build": "extension-kit --build",

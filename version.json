@@ -1,0 +1,6 @@
+{
+  "version": "0.2.1",
+  "download_url": "https://github.com/kyyx027/any-listen-extension-music-downloader/releases/download/v0.2.1/music-downloader_v0.2.1.alix",
+  "log": "### v0.2.1\n\n- 歌曲列表爱心旁下载按钮，弹窗选择音质\n- 批量下载：勾选或全选，自选文件夹与最高音质，缺该音质自动降级\n- 单曲下载使用插件设置里的默认下载目录",
+  "date": "2026-12-23T05:07:52.556Z"
+}
