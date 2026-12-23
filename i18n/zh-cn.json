@@ -33,6 +33,8 @@
   "command.testSourcesDescription": "查看已启用音源的加载状态与支持的音乐平台 / 音质",
   "command.downloadMusicName": "下载指定歌曲（列表按钮）",
   "command.downloadMusicDescription": "供歌曲列表里的下载按钮调用，直接按所选音质保存到默认下载目录",
+  "command.downloadProgressName": "查询下载进度（内部）",
+  "command.downloadProgressDescription": "供下载列表轮询任务进度",
   "dialog.searchSongTitle": "下载歌曲",
   "dialog.searchSongPlaceholder": "歌名 / 歌名 - 歌手 / 网易云歌曲链接或 ID",
   "dialog.searchSongPrompt": "输入关键词搜索歌曲，或直接粘贴网易云歌曲链接、歌曲 ID（整段分享文案也可以）",

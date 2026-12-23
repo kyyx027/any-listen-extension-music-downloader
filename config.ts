@@ -103,6 +103,12 @@ const config: ExtensionConfig = {
         description: '{command.downloadMusicDescription}',
         hidden: true,
       },
+      {
+        command: 'downloadProgress',
+        name: '{command.downloadProgressName}',
+        description: '{command.downloadProgressDescription}',
+        hidden: true,
+      },
     ],
   },
   buildConfig: {

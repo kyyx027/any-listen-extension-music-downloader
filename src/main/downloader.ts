@@ -106,12 +106,48 @@ const resolveDownload = async (musicInfo: AnyListen_API.MusicInfoOnline, quality
   }
 }
 
-const fetchAudio = async (url: string): Promise<{ base64: string; size: number }> => {
-  const resp = await request(url, {
-    needRaw: true,
-    timeout: 300_000,
-    headers: { 'User-Agent': USER_AGENT },
-  })
+const CHUNK_SIZE = 2_097_150 // 2MB，3 的倍数，分片 base64 可直接拼接
+
+export interface DownloadProgress {
+  phase: 'resolving' | 'downloading' | 'saving' | 'done'
+  progress: number
+  received: number
+  total: number
+}
+
+const progressStore = new Map<string, DownloadProgress>()
+
+const updateProgress = (taskId: unknown, patch: Partial<DownloadProgress>) => {
+  const id = typeof taskId === 'string' ? taskId : ''
+  if (!id) return
+  const prev = progressStore.get(id) ?? { phase: 'resolving', progress: 0, received: 0, total: 0 }
+  progressStore.set(id, { ...prev, ...patch })
+  if (progressStore.size > 200) {
+    const first = progressStore.keys().next().value
+    if (first && first !== id) progressStore.delete(first)
+  }
+}
+
+export const getDownloadProgressCommand = async (input: unknown) => {
+  const raw = Array.isArray(input) ? input[0] : input
+  const id = typeof raw === 'string' ? raw : ''
+  if (!id) return null
+  return progressStore.get(id) ?? null
+}
+
+const estimateAudioBytes = (musicInfo: AnyListen_API.MusicInfoOnline, quality: string): number => {
+  const qs = musicInfo.meta && musicInfo.meta.qualitys
+  const meta = qs && typeof qs === 'object' ? (qs as Record<string, any>)[quality] : null
+  const sizeStr = meta && typeof meta === 'object' && typeof meta.sizeStr === 'string' ? meta.sizeStr : ''
+  const m = sizeStr.replace(/,/g, '').match(/([\d.]+)\s*(GB|MB|KB|B)/i)
+  if (!m) return 0
+  const v = parseFloat(m[1])
+  if (!isFinite(v)) return 0
+  const unit = m[2].toUpperCase()
+  return unit === 'GB' ? v * 1073741824 : unit === 'MB' ? v * 1048576 : unit === 'KB' ? v * 1024 : v
+}
+
+const validateAudioResponse = (resp: { statusCode?: number; headers: Record<string, any>; raw?: Uint8Array }) => {
   if (!resp.statusCode || resp.statusCode < 200 || resp.statusCode >= 300) {
     throw new Error(`HTTP ${resp.statusCode ?? 'unknown'}`)
   }
@@ -124,10 +160,74 @@ const fetchAudio = async (url: string): Promise<{ base64: string; size: number }
   if (raw.byteLength > MAX_AUDIO_SIZE) {
     throw new Error(t('error.audioTooLarge', { size: formatDisplaySize(raw.byteLength / 1024 / 1024) }))
   }
-  const base64 = await dataConverter(raw, 'base64')
-  return {
-    base64,
-    size: raw.byteLength,
+}
+
+const fetchAudio = async (url: string, onProgress?: (received: number, total: number) => void): Promise<{ base64: string; size: number }> => {
+  const plain = async () => {
+    const resp = await request(url, {
+      needRaw: true,
+      timeout: 300_000,
+      headers: { 'User-Agent': USER_AGENT },
+    })
+    validateAudioResponse(resp)
+    onProgress?.(resp.raw.byteLength, resp.raw.byteLength)
+    return {
+      base64: await dataConverter(resp.raw, 'base64'),
+      size: resp.raw.byteLength,
+    }
+  }
+
+  let first: Awaited<ReturnType<typeof request>> | null = null
+  try {
+    first = await request(url, {
+      needRaw: true,
+      timeout: 300_000,
+      headers: { 'User-Agent': USER_AGENT, Range: `bytes=0-${CHUNK_SIZE - 1}` },
+    })
+  } catch {
+    return plain()
+  }
+  if (!first || (first.statusCode !== 206 && first.statusCode !== 200)) return plain()
+  validateAudioResponse(first)
+  if (first.statusCode === 200) {
+    onProgress?.(first.raw.byteLength, first.raw.byteLength)
+    return { base64: await dataConverter(first.raw, 'base64'), size: first.raw.byteLength }
+  }
+
+  try {
+    const m = /bytes\s+\d+-\d+\/(\d+|\*)/i.exec(String(first.headers['content-range'] ?? ''))
+    let total = m && m[1] !== '*' ? parseInt(m[1], 10) : 0
+    if (total > MAX_AUDIO_SIZE) throw new Error(t('error.audioTooLarge', { size: formatDisplaySize(total / 1024 / 1024) }))
+    let received = first.raw.byteLength
+    const parts: string[] = [await dataConverter(first.raw, 'base64')]
+    onProgress?.(received, total)
+    let guard = 0
+    while ((!total || received < total) && guard++ < 4096) {
+      const start = received
+      const end = total ? Math.min(start + CHUNK_SIZE - 1, total - 1) : start + CHUNK_SIZE - 1
+      const resp = await request(url, {
+        needRaw: true,
+        timeout: 300_000,
+        headers: { 'User-Agent': USER_AGENT, Range: `bytes=${start}-${end}` },
+      })
+      if (resp.statusCode === 416) break
+      if (resp.statusCode !== 206 && resp.statusCode !== 200) throw new Error(`HTTP ${resp.statusCode ?? 'unknown'}`)
+      const raw = resp.raw
+      if (!raw || !raw.byteLength) break
+      if (received + raw.byteLength > MAX_AUDIO_SIZE) {
+        throw new Error(t('error.audioTooLarge', { size: formatDisplaySize((received + raw.byteLength) / 1024 / 1024) }))
+      }
+      if (resp.statusCode === 200) break
+      parts.push(await dataConverter(raw, 'base64'))
+      received += raw.byteLength
+      const isLast = raw.byteLength < end - start + 1
+      if (!total && isLast) total = received
+      onProgress?.(received, total || received)
+      if (isLast) break
+    }
+    return { base64: parts.join(''), size: received }
+  } catch {
+    return plain()
   }
 }
 
@@ -434,17 +534,19 @@ const noSourceError = (): Error => {
 }
 
 // 供歌曲列表的下载按钮调用：传入选定音质，直接写入默认下载目录
-export const downloadMusicCommand = async (input: unknown, qualityArg?: unknown, dirArg?: unknown) => {
+export const downloadMusicCommand = async (input: unknown, qualityArg?: unknown, dirArg?: unknown, taskIdArg?: unknown) => {
   // 宿主把调用参数整体作为第一个参数传入，这里兼容两种形态
   const rawInput = Array.isArray(input) ? input[0] : input
   const rawQuality = qualityArg ?? (Array.isArray(input) ? input[1] : undefined)
   const rawDir = dirArg ?? (Array.isArray(input) ? input[2] : undefined)
+  const rawTaskId = taskIdArg ?? (Array.isArray(input) ? input[3] : undefined)
   const musicInfo = normalizeIncomingMusicInfo(rawInput)
   if (!musicInfo) throw new Error(t('error.invalidMusicInfo'))
   const config = await getDownloadConfig()
   // 批量下载可临时指定文件夹，不写入扩展设置；未指定时用默认下载目录
   const targetDir = typeof rawDir === 'string' && rawDir.trim() ? rawDir.trim() : config.downloadDir
   const quality = normalizeQuality(rawQuality) ?? normalizeQuality(config.quality) ?? DEFAULT_QUALITY
+  updateProgress(rawTaskId, { phase: 'resolving', progress: 3, received: 0, total: 0 })
   await ensureScriptsLoaded()
   if (!scripts.length) throw noSourceError()
   if (!musicInfo.meta.musicId) await fillWyIdByKeyword(musicInfo)
@@ -456,12 +558,19 @@ export const downloadMusicCommand = async (input: unknown, qualityArg?: unknown,
     throw new Error(t('error.resolveUrlFailed', { name: musicInfo.name, message: (error as Error).message }))
   }
   const fileName = `${buildBaseName(musicInfo, config.fileNameFormat)}.${resolved.ext}`
+  const estimatedTotal = estimateAudioBytes(musicInfo, resolved.quality)
+  updateProgress(rawTaskId, { phase: 'downloading', progress: 5, received: 0, total: estimatedTotal })
   let audio: { base64: string; size: number }
   try {
-    audio = await fetchAudio(resolved.url)
+    audio = await fetchAudio(resolved.url, (received, total) => {
+      const whole = total || estimatedTotal
+      const progress = whole > 0 ? 5 + Math.round(Math.min(1, received / whole) * 90) : -1
+      updateProgress(rawTaskId, { phase: 'downloading', progress, received, total: whole })
+    })
   } catch (error) {
     throw new Error(t('error.downloadFailed', { name: musicInfo.name, message: (error as Error).message }))
   }
+  updateProgress(rawTaskId, { phase: 'saving', progress: 97, received: audio.size, total: audio.size })
 
   let savePath: string
   if (targetDir) {
@@ -480,6 +589,7 @@ export const downloadMusicCommand = async (input: unknown, qualityArg?: unknown,
       throw new Error(t('error.saveFailed', { message: (error as Error).message }))
     })
   }
+  updateProgress(rawTaskId, { phase: 'done', progress: 100, received: audio.size, total: audio.size })
   console.log(
     `[download] ${musicInfo.name} - ${musicInfo.singer} (${resolved.quality}, ${resolved.scriptName}) -> ${savePath} (${formatDisplaySize(audio.size / 1024 / 1024)}MB)`
   )

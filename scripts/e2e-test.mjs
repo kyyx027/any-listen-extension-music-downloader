@@ -401,7 +401,7 @@ vm.runInContext(mainCode, extContext, { filename: 'main.js' })
 await sleep(100)
 assert.deepEqual(
   [...commandHandlers.keys()].sort(),
-  ['addLocalSource', 'addRemoteSource', 'downloadMusic', 'downloadSong', 'downloadSongs', 'testSources']
+  ['addLocalSource', 'addRemoteSource', 'downloadMusic', 'downloadProgress', 'downloadSong', 'downloadSongs', 'testSources']
 )
 console.log('[harness] extension loaded, commands:', [...commandHandlers.keys()].join(', '))
 
@@ -574,6 +574,20 @@ assert.ok(res8c.path.startsWith(batchPickDir), 'explicit dir should override the
 assert.ok((await fs.stat(res8c.path)).size > 200 * 1024)
 assert.equal(configStore.downloadDir, undefined, 'explicit dir must not touch the default download folder setting')
 await fs.rm(path.join(tmpRoot, 'picked-batch-folder'), { recursive: true, force: true })
+
+// 8d) 后台队列进度：带 taskId 下载后可通过 downloadProgress 查询到完成状态
+const progressTaskId = 'e2e-task-1'
+const progressDir = path.join(tmpRoot, 'progress-dir')
+const res8d = await api.command.executeCommand('music-downloader:downloadMusic', [listMusicInfo, '128k', progressDir, progressTaskId])
+const prog8d = await api.command.executeCommand('music-downloader:downloadProgress', [progressTaskId])
+const prog8dDirect = await api.command.executeCommand('music-downloader:downloadProgress', progressTaskId)
+console.log('[harness] downloadMusic(with taskId) ->', JSON.stringify(res8d), 'progress ->', JSON.stringify(prog8d))
+assert.equal(res8d.quality, '128k')
+assert.equal((await fs.stat(res8d.path)).size > 200 * 1024, true)
+assert.ok(prog8d && prog8d.phase === 'done' && prog8d.progress === 100, 'downloadProgress should report done after completion')
+assert.ok(prog8dDirect && prog8dDirect.phase === 'done', 'downloadProgress should accept a plain taskId too')
+assert.ok(res8d.path.startsWith(progressDir), 'nested target folder should be created automatically')
+await fs.rm(progressDir, { recursive: true, force: true })
 process.env.USERPROFILE = origUserProfile
 
 // 9) 自定义 downloadDir + 没有 musicId 的兜底（走网易云搜索补全）

@@ -33,6 +33,8 @@
   "command.testSourcesDescription": "Show the load status and supported platforms / qualities of enabled sources",
   "command.downloadMusicName": "Download a specific song (list button)",
   "command.downloadMusicDescription": "Called by the download button in the song list; saves to the default download folder with the chosen quality",
+  "command.downloadProgressName": "Get download progress (internal)",
+  "command.downloadProgressDescription": "Used by the download list to poll task progress",
   "dialog.searchSongTitle": "Download a song",
   "dialog.searchSongPlaceholder": "Title / Title - Artist / NetEase link or ID",
   "dialog.searchSongPrompt": "Type keywords to search, or paste a NetEase Cloud song link / ID (a whole share text is also fine)",

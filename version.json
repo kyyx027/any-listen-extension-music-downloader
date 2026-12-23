@@ -1,6 +1,6 @@
 {
-  "version": "0.2.1",
-  "download_url": "https://github.com/kyyx027/any-listen-extension-music-downloader/releases/download/v0.2.1/music-downloader_v0.2.1.alix",
-  "log": "### v0.2.1\n\n- 歌曲列表爱心旁下载按钮，弹窗选择音质\n- 批量下载：勾选或全选，自选文件夹与最高音质，缺该音质自动降级\n- 单曲下载使用插件设置里的默认下载目录",
-  "date": "2026-12-23T05:07:52.556Z"
+  "version": "0.3.0",
+  "download_url": "https://github.com/kyyx027/any-listen-extension-music-downloader/releases/download/v0.3.0/music-downloader_v0.3.0.alix",
+  "log": "### v0.3.0\n\n- 后台下载：选完音质立即关闭窗口，不遮挡其他操作\n- 左侧栏新增「下载列表」：每条歌曲显示 排队中 / 正在下载 / 已完成 / 下载失败 与进度条，支持清除已完成 / 清空列表\n- 歌单页新增「下载歌单」按钮，可整单加入下载队列\n- 歌单内批量或整单下载时自动追加歌单同名子文件夹（如 所选路径\\深空当铺\\），弹窗内可查看并更改路径\n- 批量音质窗口显示整批预计占用空间（如 ≈2.4GB），缺少所选音质自动降级",
+  "date": "2026-12-23T06:10:00.000Z"
 }

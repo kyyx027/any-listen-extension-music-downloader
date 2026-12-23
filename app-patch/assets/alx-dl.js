@@ -43,6 +43,26 @@
     batchEmpty: ZH_LOCALE ? '请先勾选要下载的歌曲' : 'Select songs first',
     batchPickTitle: ZH_LOCALE ? '选择批量下载的保存文件夹' : 'Choose a folder for the batch download',
     visibleOnly: ZH_LOCALE ? '当前列表未完整载入，仅选中了可见的 {n} 首' : 'List not fully loaded; selected {n} visible songs',
+    downloadsNav: ZH_LOCALE ? '下载列表' : 'Downloads',
+    downloadsTitle: ZH_LOCALE ? '下载列表' : 'Downloads',
+    dlEmpty: ZH_LOCALE ? '暂无下载记录' : 'No downloads yet',
+    stQueued: ZH_LOCALE ? '排队中' : 'Queued',
+    stDownloading: ZH_LOCALE ? '正在下载' : 'Downloading',
+    stDone: ZH_LOCALE ? '已完成' : 'Completed',
+    stFailed: ZH_LOCALE ? '下载失败' : 'Failed',
+    stInterrupted: ZH_LOCALE ? '已中断' : 'Interrupted',
+    clearDone: ZH_LOCALE ? '清除已完成' : 'Clear completed',
+    clearAll: ZH_LOCALE ? '清空列表' : 'Clear all',
+    queuedToast: ZH_LOCALE ? '已加入后台下载队列，可在左侧「下载列表」查看进度' : 'Added to background downloads; check "Downloads" in the sidebar',
+    batchQueued: ZH_LOCALE ? '已加入后台下载：{n} 首，可在左侧「下载列表」查看进度' : 'Added {n} songs to background downloads; check "Downloads" in the sidebar',
+    playlistBtn: ZH_LOCALE ? '下载歌单' : 'Download playlist',
+    playlistDialogTitle: ZH_LOCALE ? '下载歌单' : 'Download playlist',
+    playlistChosen: ZH_LOCALE ? '歌单：{name}（{n} 首）' : '{name} ({n} songs)',
+    playlistEmpty: ZH_LOCALE ? '当前歌单没有可下载的歌曲' : 'No downloadable songs in this playlist',
+    playlistFolderLabel: ZH_LOCALE ? '将保存到歌单文件夹：{name}' : 'Will be saved into playlist folder: {name}',
+    dlCountSummary: ZH_LOCALE ? '共 {n} 条 · 进行中 {active} 条' : '{n} records · {active} active',
+    dlMeta: ZH_LOCALE ? '{q} · {path}' : '{q} · {path}',
+    dlSize: ZH_LOCALE ? '已下载 {size}' : '{size} downloaded',
   }
   const QUALITY_LABELS = {
     master: ['母带 MASTER', 'Master'],
@@ -55,7 +75,53 @@
     '128k': ['标准 128K', 'Standard 128K'],
   }
   const QUALITY_DESC = ['master', 'dolby', 'flac24bit', 'flac', 'wav', '320k', '192k', '128k']
+  const QUALITY_ASC = [...QUALITY_DESC].reverse()
   const DEFAULT_QUALITIES = ['flac', '320k', '128k']
+  // 无歌曲体积信息时按常见 4 分钟歌曲估算的单曲体积（MB）
+  const AVG_SIZE_MB = { master: 60, dolby: 50, flac24bit: 45, flac: 30, wav: 40, '320k': 10, '192k': 6, '128k': 4 }
+
+  const parseSizeMB = (s) => {
+    if (typeof s !== 'string') return 0
+    const m = s.replace(/,/g, '').match(/([\d.]+)\s*(GB|MB|KB|B)/i)
+    if (!m) return 0
+    const v = parseFloat(m[1])
+    if (!isFinite(v)) return 0
+    const unit = m[2].toUpperCase()
+    return unit === 'GB' ? v * 1024 : unit === 'MB' ? v : unit === 'KB' ? v / 1024 : v / 1048576
+  }
+
+  const fmtEstSize = (mb) => {
+    if (!isFinite(mb) || mb <= 0) return ''
+    if (mb >= 1024) return '≈' + (mb / 1024).toFixed(1) + 'GB'
+    if (mb >= 10) return '≈' + Math.round(mb) + 'MB'
+    return '≈' + mb.toFixed(1).replace(/\.0$/, '') + 'MB'
+  }
+
+  // 按目标音质计算整批预计体积：有该音质用该音质，没有则按实际会降级的等级估算
+  const estimateBatchSizeMB = (infos, targetQ) => {
+    const targetRank = QUALITY_ASC.indexOf(targetQ)
+    let total = 0
+    for (const it of infos) {
+      const qs = it && it.meta && it.meta.qualitys && typeof it.meta.qualitys === 'object' ? it.meta.qualitys : null
+      let eff = targetQ
+      if (qs) {
+        const keys = Object.keys(qs)
+        if (keys.length) {
+          let bestRank = -1
+          for (const k of keys) {
+            const r = QUALITY_ASC.indexOf(k)
+            if (r >= 0 && r <= targetRank && r > bestRank) {
+              bestRank = r
+              eff = k
+            }
+          }
+        }
+      }
+      const explicit = qs && qs[eff] && typeof qs[eff] === 'object' ? parseSizeMB(qs[eff].sizeStr) : 0
+      total += explicit > 0 ? explicit : AVG_SIZE_MB[eff] || AVG_SIZE_MB['320k']
+    }
+    return total
+  }
 
   const qualityLabel = (q) => {
     const pair = QUALITY_LABELS[q]
@@ -225,10 +291,14 @@
     const ordered = QUALITY_DESC.filter((q) => keys.includes(q))
     const extra = keys.filter((q) => !ordered.includes(q))
     const list = ordered.length ? [...ordered, ...extra] : [...DEFAULT_QUALITIES]
-    return list.map((q) => ({
-      quality: q,
-      sizeStr: keys.length ? fmt(TXT.batchCount, { n: tally[q] || 0, total: infos.length }) : '',
-    }))
+    return list.map((q) => {
+      const est = fmtEstSize(estimateBatchSizeMB(infos, q))
+      const count = keys.length ? fmt(TXT.batchCount, { n: tally[q] || 0, total: infos.length }) : ''
+      return {
+        quality: q,
+        sizeStr: [count, est].filter(Boolean).join(' · '),
+      }
+    })
   }
 
   // ================= 音质选择窗口 =================
@@ -309,26 +379,10 @@
       for (const b of qBtns) b.disabled = busy
     }
 
-    const startDownload = async (quality) => {
-      if (downloading) return
-      setBusy(true)
-      errEl.textContent = ''
-      statusEl.textContent = fmt(TXT.downloading, { q: qualityLabel(quality) })
-      try {
-        const res = await window.testData.executeCommand(COMMAND, [info, quality])
-        closeDialog()
-        const actualQuality = res && res.quality ? res.quality : quality
-        const file = (res && (res.fileName || res.path)) || info.name
-        const path = (res && res.path) || ''
-        const template = actualQuality !== quality ? TXT.doneDegraded : TXT.done
-        toast(fmt(template, { file, path, q: qualityLabel(actualQuality) }))
-      } catch (error) {
-        setBusy(false)
-        statusEl.textContent = ''
-        const raw = String((error && error.message) || error || 'unknown error')
-        const firstLine = raw.split('\n')[0]
-        errEl.textContent = /not found/i.test(raw) ? TXT.extMissing : firstLine
-      }
+    const startDownload = (quality) => {
+      enqueueDownloads([info], quality, '')
+      closeDialog()
+      toast(TXT.queuedToast)
     }
 
     for (const q of qualities) {
@@ -612,6 +666,31 @@
       }
       btn.classList.toggle('alx-dl-on', batchMode)
       btn.title = batchMode ? TXT.batchExit : TXT.batchBtn
+
+      // 歌单页：在「播放全部」按钮组后面加「下载歌单」
+      const groups = header.querySelectorAll('.btns')
+      const targetGroup = groups.length ? groups[0] : null
+      let plBtn = targetGroup ? targetGroup.querySelector(':scope > .alx-dl-playlistbtn') : null
+      if (targetGroup && !plBtn) {
+        plBtn = document.createElement('button')
+        plBtn.type = 'button'
+        plBtn.className = 'alx-dl-batchbtn alx-dl-playlistbtn'
+        plBtn.dataset.size = multiBtn.closest('.control-btns') ? 'normal' : 'mini'
+        plBtn.innerHTML = DL_SVG + '<span></span>'
+        plBtn.querySelector('span').textContent = TXT.playlistBtn
+        plBtn.addEventListener('click', (e) => {
+          e.stopPropagation()
+          e.preventDefault()
+          void startPlaylistDownload()
+        })
+        targetGroup.appendChild(plBtn)
+      }
+      if (plBtn) {
+        const show = !!getPlaylistName()
+        const nextDisplay = show ? '' : 'none'
+        if (plBtn.style.display !== nextDisplay) plBtn.style.display = nextDisplay
+        plBtn.title = TXT.playlistBtn
+      }
     }
   }
 
@@ -650,15 +729,461 @@
     updateBatchBar()
   }
 
-  const pickFolder = async (defaultPath) => {
+const pickFolder = async (defaultPath, title) => {
     const opts = {
-      title: TXT.batchPickTitle,
+      title: title || TXT.batchPickTitle,
       properties: ['openDirectory', 'createDirectory'],
     }
     if (defaultPath && /^(?:[a-zA-Z]:[\\/]|\/)/.test(defaultPath)) opts.defaultPath = defaultPath
     const res = await window.testData.showOpenDialog(opts)
     return res && !res.canceled && res.filePaths && res.filePaths[0] ? res.filePaths[0] : ''
   }
+
+  // ================= 歌单上下文 =================
+
+  const sanitizeFolderName = (name) => {
+    const s = String(name || '')
+      .replace(/[\\/:*?"<>|]/g, '_')
+      .replace(/\s+/g, ' ')
+      .trim()
+      .replace(/[. ]+$/, '')
+    return s || 'playlist'
+  }
+
+  const dirnameOf = (dir) => {
+    const trimmed = String(dir || '').replace(/[\\/]+$/, '')
+    const idx = Math.max(trimmed.lastIndexOf('\\'), trimmed.lastIndexOf('/'))
+    return idx > 0 ? trimmed.slice(0, idx) : trimmed
+  }
+
+  const joinPath = (base, name) => {
+    const sep = base.includes('\\') || !base.includes('/') ? '\\' : '/'
+    return String(base).replace(/[\\/]+$/, '') + sep + sanitizeFolderName(name)
+  }
+
+  const getRoutePath = () => (window.location.hash || '').replace(/^#/, '').split('?')[0]
+
+  const getPlaylistName = () => {
+    const route = getRoutePath()
+    if (route !== '/online/songlist' && route !== '/library') return ''
+    const titleEl = document.querySelector('.header .title')
+    const name = titleEl ? (titleEl.textContent || '').trim() : ''
+    return name
+  }
+
+  const getPlaylistInfos = () => {
+    const rows = Array.from(document.querySelectorAll('.my-list li > .container'))
+    let arr = rows.length ? findCurrentList(rows) : null
+    if (!arr) {
+      for (const entry of capturedLists) {
+        if (Array.isArray(entry.list) && entry.list.length) {
+          arr = entry.list
+          break
+        }
+      }
+    }
+    if (!arr || !arr.length) return []
+    return arr.filter((it) => it && typeof it.name === 'string')
+  }
+
+  // ================= 后台下载队列与下载列表 =================
+
+  const PROGRESS_CMD = EXT_ID + ':downloadProgress'
+  const TASK_STORE_KEY = 'alx-dl-tasks-v1'
+  const MAX_TASKS = 300
+  const queue = []
+  let activeTaskId = ''
+  let taskSeq = 0
+  let tasks = []
+  const taskInfos = new Map()
+
+  const loadTasks = () => {
+    try {
+      const raw = window.localStorage.getItem(TASK_STORE_KEY)
+      if (!raw) return []
+      const arr = JSON.parse(raw)
+      if (!Array.isArray(arr)) return []
+      return arr
+        .map((t) => {
+          if (!t || typeof t !== 'object') return null
+          const active = t.status === 'queued' || t.status === 'downloading'
+          const status = t.status === 'done' || t.status === 'failed' ? t.status : active ? 'failed' : 'failed'
+          return {
+            id: String(t.id || ''),
+            name: String(t.name || ''),
+            singer: String(t.singer || ''),
+            qualityReq: String(t.qualityReq || ''),
+            quality: String(t.quality || ''),
+            status,
+            progress: typeof t.progress === 'number' ? t.progress : status === 'done' ? 100 : 0,
+            received: Number(t.received) || 0,
+            total: Number(t.total) || 0,
+            dir: String(t.dir || ''),
+            path: String(t.path || ''),
+            fileName: String(t.fileName || ''),
+            size: Number(t.size) || 0,
+            error: t.error ? String(t.error) : active ? TXT.stInterrupted : '',
+            ts: Number(t.ts) || Date.now(),
+            finishedTs: Number(t.finishedTs) || 0,
+          }
+        })
+        .filter((t) => t && t.id)
+    } catch {
+      return []
+    }
+  }
+
+  const saveTasks = () => {
+    try {
+      const list = tasks.slice(0, MAX_TASKS).map((t) => ({
+        id: t.id,
+        name: t.name,
+        singer: t.singer,
+        qualityReq: t.qualityReq,
+        quality: t.quality,
+        status: t.status,
+        progress: t.progress,
+        received: t.received,
+        total: t.total,
+        dir: t.dir,
+        path: t.path,
+        fileName: t.fileName,
+        size: t.size,
+        error: t.error,
+        ts: t.ts,
+        finishedTs: t.finishedTs,
+      }))
+      window.localStorage.setItem(TASK_STORE_KEY, JSON.stringify(list))
+    } catch {}
+  }
+
+  const isActiveTask = (t) => t.status === 'queued' || t.status === 'downloading'
+  const activeTaskCount = () => tasks.reduce((n, t) => n + (isActiveTask(t) ? 1 : 0), 0)
+
+  const formatBytes = (bytes) => {
+    const n = Number(bytes) || 0
+    if (n <= 0) return ''
+    if (n >= 1073741824) return (n / 1073741824).toFixed(2) + 'GB'
+    if (n >= 1048576) return (n / 1048576).toFixed(1) + 'MB'
+    return Math.max(1, Math.round(n / 1024)) + 'KB'
+  }
+
+  let navItemEl = null
+  let navBadgeEl = null
+  let downloadsViewEl = null
+  let downloadsListEl = null
+  let downloadsSummaryEl = null
+  let downloadsOpen = false
+  const downloadsRowRefs = new Map()
+
+  const updateNavBadge = () => {
+    if (!navBadgeEl) return
+    const n = activeTaskCount()
+    if (n > 0) {
+      navBadgeEl.textContent = String(n)
+      if (navBadgeEl.style.display === 'none') navBadgeEl.style.display = ''
+    } else if (navBadgeEl.style.display !== 'none') {
+      navBadgeEl.style.display = 'none'
+    }
+  }
+
+  const ensureNavItem = () => {
+    const nav = document.querySelector('.aside-nav')
+    if (!nav) return null
+    if (navItemEl && document.body.contains(navItemEl) && navItemEl.parentNode === nav) {
+      updateNavBadge()
+      return navItemEl
+    }
+    const sampleA = [...nav.querySelectorAll('a.link')].find((el) => !el.closest('.alx-dl-navitem'))
+    const sampleLi = sampleA ? sampleA.closest('li') : null
+    const li = sampleLi ? sampleLi.cloneNode(true) : document.createElement('li')
+    li.classList.add('alx-dl-navitem')
+    let a = li.querySelector('a.link')
+    if (!a) {
+      a = document.createElement('a')
+      a.className = sampleA ? sampleA.className.replace(/\bactive\b/g, '').trim() : 'link'
+      li.appendChild(a)
+    }
+    a.classList.remove('active')
+    a.setAttribute('aria-selected', 'false')
+    a.setAttribute('aria-label', TXT.downloadsNav)
+    a.setAttribute('href', '#/alx-downloads')
+    const clsOf = (sel, fallback) => {
+      const el = sampleA ? sampleA.querySelector(sel) : null
+      return el && el.className ? el.className : fallback
+    }
+    a.innerHTML =
+      '<div class="' + clsOf('.left', 'left') + '"><div class="' + clsOf('.icon', 'icon') + ' alx-dl-navicon"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 20h14v-2H5v2zM19 9h-4V3H9v6H5l7 7 7-7z"/></svg></div><span class="' + clsOf('.nav-name', 'nav-name') + '"></span></div><div class="' + clsOf('.right', 'right') + '"><span class="alx-dl-navbadge" style="display:none"></span></div>'
+    a.querySelector('.nav-name').textContent = TXT.downloadsNav
+    a.addEventListener('click', (e) => {
+      e.preventDefault()
+      e.stopPropagation()
+      openDownloadsView()
+    })
+    nav.appendChild(li)
+    navItemEl = li
+    navBadgeEl = a.querySelector('.alx-dl-navbadge')
+    updateNavBadge()
+    return li
+  }
+
+  const statusTextOf = (t) => {
+    if (t.status === 'queued') return TXT.stQueued
+    if (t.status === 'downloading') {
+      const p = Math.round(t.progress)
+      return p > 0 ? TXT.stDownloading + ' ' + Math.min(99, p) + '%' : TXT.stDownloading + '…'
+    }
+    if (t.status === 'done') return '✓ ' + TXT.stDone
+    return '✗ ' + TXT.stFailed
+  }
+
+  const taskMetaText = (t) => {
+    const q = t.quality || t.qualityReq
+    const parts = []
+    if (q) parts.push(qualityLabel(q))
+    if (t.status === 'failed' && t.error) parts.push(t.error)
+    else if (t.status === 'done' && t.path) parts.push(t.path)
+    else if (t.dir) parts.push(t.dir)
+    return parts.join(' · ')
+  }
+
+  const applyTaskRowState = (t, refs) => {
+    if (!refs) return
+    const statusText = statusTextOf(t)
+    if (refs.statusEl.textContent !== statusText) refs.statusEl.textContent = statusText
+    refs.rowEl.dataset.status = t.status
+    refs.rowEl.classList.toggle('alx-dl-vrow-fail', t.status === 'failed')
+    refs.rowEl.classList.toggle('alx-dl-vrow-done', t.status === 'done')
+    let pct = 0
+    let indeterminate = false
+    if (t.status === 'done') pct = 100
+    else if (t.status === 'downloading' && t.progress < 0) indeterminate = true
+    else if (t.status === 'downloading') pct = Math.max(2, Math.min(99, t.progress))
+    else if (t.status === 'failed') pct = Math.max(0, Math.min(99, t.progress))
+    refs.barEl.classList.toggle('alx-dl-vbar-indeterminate', indeterminate)
+    if (!indeterminate) refs.barEl.style.width = pct + '%'
+    else refs.barEl.style.width = '100%'
+    const metaText = taskMetaText(t)
+    if (refs.metaEl && refs.metaEl.textContent !== metaText) refs.metaEl.textContent = metaText
+    if (t.status === 'done' && t.path && !refs.donePath) refs.donePath = t.path
+  }
+
+  const updateTaskRow = (t) => {
+    if (!downloadsOpen) return
+    applyTaskRowState(t, downloadsRowRefs.get(t.id))
+  }
+
+  const buildTaskRow = (t) => {
+    const row = document.createElement('div')
+    row.className = 'alx-dl-vrow'
+    row.dataset.id = t.id
+    const main = document.createElement('div')
+    main.className = 'alx-dl-vmain'
+    const nameEl = document.createElement('div')
+    nameEl.className = 'alx-dl-vname'
+    nameEl.textContent = t.name + (t.singer ? ' - ' + t.singer : '')
+    const metaEl = document.createElement('div')
+    metaEl.className = 'alx-dl-vmeta'
+    main.append(nameEl, metaEl)
+
+    const right = document.createElement('div')
+    right.className = 'alx-dl-vright'
+    const statusEl = document.createElement('div')
+    statusEl.className = 'alx-dl-vstatus'
+    const barWrap = document.createElement('div')
+    barWrap.className = 'alx-dl-vprogress'
+    const barEl = document.createElement('div')
+    barEl.className = 'alx-dl-vbar'
+    barWrap.appendChild(barEl)
+    right.append(statusEl, barWrap)
+
+    row.append(main, right)
+    const refs = { rowEl: row, statusEl, barEl, metaEl, donePath: '' }
+    applyTaskRowState(t, refs)
+    return { row, refs }
+  }
+
+  const renderTasksView = () => {
+    if (!downloadsListEl) return
+    downloadsRowRefs.clear()
+    downloadsListEl.innerHTML = ''
+    const active = activeTaskCount()
+    if (downloadsSummaryEl) downloadsSummaryEl.textContent = fmt(TXT.dlCountSummary, { n: tasks.length, active })
+    if (!tasks.length) {
+      const empty = document.createElement('div')
+      empty.className = 'alx-dl-vempty'
+      empty.textContent = TXT.dlEmpty
+      downloadsListEl.appendChild(empty)
+      return
+    }
+    for (const t of tasks) {
+      const { row, refs } = buildTaskRow(t)
+      downloadsListEl.appendChild(row)
+      downloadsRowRefs.set(t.id, refs)
+    }
+  }
+
+  const buildDownloadsView = () => {
+    const view = document.createElement('div')
+    view.className = 'alx-dl-view'
+    view.style.display = 'none'
+
+    const head = document.createElement('div')
+    head.className = 'alx-dl-vhead'
+    const title = document.createElement('div')
+    title.className = 'alx-dl-vtitle'
+    title.textContent = TXT.downloadsTitle
+    const summary = document.createElement('div')
+    summary.className = 'alx-dl-vsummary'
+    const actions = document.createElement('div')
+    actions.className = 'alx-dl-vactions'
+    const mkBtn = (text, onClick) => {
+      const b = document.createElement('button')
+      b.type = 'button'
+      b.className = 'alx-dl-bbtn'
+      b.textContent = text
+      b.addEventListener('click', (e) => {
+        e.stopPropagation()
+        onClick()
+      })
+      return b
+    }
+    const clearDoneBtn = mkBtn(TXT.clearDone, () => {
+      tasks = tasks.filter((t) => isActiveTask(t) || t.status !== 'done')
+      saveTasks()
+      updateNavBadge()
+      renderTasksView()
+    })
+    const clearAllBtn = mkBtn(TXT.clearAll, () => {
+      tasks = tasks.filter((t) => isActiveTask(t))
+      saveTasks()
+      updateNavBadge()
+      renderTasksView()
+    })
+    actions.append(clearDoneBtn, clearAllBtn)
+    head.append(title, summary, actions)
+
+    const list = document.createElement('div')
+    list.className = 'alx-dl-vlist'
+
+    view.append(head, list)
+    downloadsViewEl = view
+    downloadsListEl = list
+    downloadsSummaryEl = summary
+  }
+
+  const openDownloadsView = () => {
+    const host = document.getElementById('app-right')
+    if (!host) return
+    if (!downloadsViewEl) buildDownloadsView()
+    host.appendChild(downloadsViewEl)
+    downloadsViewEl.style.display = 'flex'
+    downloadsOpen = true
+    for (const a of document.querySelectorAll('.aside-nav a.link.active')) a.classList.remove('active')
+    const own = navItemEl ? navItemEl.querySelector('a.link') : null
+    if (own) own.classList.add('active')
+    renderTasksView()
+  }
+
+  const closeDownloadsView = () => {
+    if (!downloadsOpen) return
+    downloadsOpen = false
+    if (downloadsViewEl) downloadsViewEl.style.display = 'none'
+    const own = navItemEl ? navItemEl.querySelector('a.link') : null
+    if (own) own.classList.remove('active')
+  }
+
+  const pumpQueue = async () => {
+    if (activeTaskId) return
+    while (queue.length) {
+      const id = queue.shift()
+      const task = tasks.find((t) => t.id === id)
+      if (!task || task.status !== 'queued') continue
+      activeTaskId = id
+      task.status = 'downloading'
+      task.progress = 0
+      updateNavBadge()
+      renderTasksView()
+      const info = taskInfos.get(id)
+      const poll = window.setInterval(async () => {
+        try {
+          const raw = await window.testData.executeCommand(PROGRESS_CMD, [id])
+          const p = Array.isArray(raw) ? raw[0] : raw
+          if (!p || !isActiveTask(task)) return
+          if (typeof p.received === 'number') task.received = p.received
+          if (typeof p.total === 'number' && p.total > 0) task.total = p.total
+          if (p.phase === 'saving') task.progress = 97
+          else if (p.phase === 'resolving') task.progress = Math.max(task.progress, 3)
+          else if (p.phase === 'downloading') {
+            if (typeof p.progress === 'number' && p.progress >= 0) task.progress = Math.max(task.progress, Math.min(97, p.progress))
+            else task.progress = -1
+          }
+          updateTaskRow(task)
+        } catch {}
+      }, 400)
+      try {
+        const res = await window.testData.executeCommand(COMMAND, [info, task.qualityReq, task.dir, id])
+        task.status = 'done'
+        task.progress = 100
+        task.quality = res && res.quality ? res.quality : task.qualityReq
+        task.path = (res && res.path) || ''
+        task.fileName = (res && res.fileName) || ''
+        task.size = (res && res.size) || task.total || 0
+        task.total = task.size
+        task.error = ''
+      } catch (error) {
+        task.status = 'failed'
+        if (task.progress < 0) task.progress = 0
+        const raw = String((error && error.message) || error || 'unknown error')
+        task.error = /not found/i.test(raw) ? TXT.extMissing : firstLine(raw)
+      }
+      window.clearInterval(poll)
+      task.finishedTs = Date.now()
+      activeTaskId = ''
+      taskInfos.delete(id)
+      saveTasks()
+      updateNavBadge()
+      renderTasksView()
+    }
+  }
+
+  const enqueueDownloads = (infos, quality, dir) => {
+    const list = (infos || []).filter((it) => it && typeof it.name === 'string')
+    if (!list.length) return 0
+    const now = Date.now()
+    const fresh = []
+    for (const info of list) {
+      const id = 'alx' + now.toString(36) + '-' + (++taskSeq).toString(36) + '-' + Math.random().toString(36).slice(2, 6)
+      fresh.push({
+        id,
+        name: info.name,
+        singer: info.singer || '',
+        qualityReq: quality,
+        quality: '',
+        status: 'queued',
+        progress: 0,
+        received: 0,
+        total: 0,
+        dir: dir || '',
+        path: '',
+        fileName: '',
+        size: 0,
+        error: '',
+        ts: now,
+        finishedTs: 0,
+      })
+      taskInfos.set(id, info)
+      queue.push(id)
+    }
+    tasks = [...fresh, ...tasks].slice(0, MAX_TASKS)
+    saveTasks()
+    updateNavBadge()
+    renderTasksView()
+    void pumpQueue()
+    return fresh.length
+  }
+
+  // ================= 批量 / 歌单下载 =================
 
   const startBatchDownload = async () => {
     const infos = Array.from(batchSelected.values())
@@ -672,24 +1197,54 @@
     } catch {
       defaultDir = ''
     }
+    const playlistName = getPlaylistName()
     let picked = ''
     try {
-      picked = await pickFolder(defaultDir)
+      picked = await pickFolder(defaultDir, TXT.batchPickTitle)
     } catch (error) {
       toast(TXT.dirChangeFailed + String((error && error.message) || error), true)
       return
     }
     if (!picked) return
-    openBatchDialog(infos, picked)
+    const targetDir = playlistName ? joinPath(picked, playlistName) : picked
+    openBatchDialog(infos, targetDir, { playlistName })
   }
 
-  const openBatchDialog = (infos, dir) => {
+  const startPlaylistDownload = async () => {
+    const playlistName = getPlaylistName()
+    if (!playlistName) {
+      toast(TXT.noInfo, true)
+      return
+    }
+    const infos = getPlaylistInfos()
+    if (!infos.length) {
+      toast(TXT.playlistEmpty, true)
+      return
+    }
+    let defaultDir = ''
+    try {
+      defaultDir = await readDownloadDir()
+    } catch {
+      defaultDir = ''
+    }
+    let picked = ''
+    try {
+      picked = await pickFolder(defaultDir, TXT.batchPickTitle)
+    } catch (error) {
+      toast(TXT.dirChangeFailed + String((error && error.message) || error), true)
+      return
+    }
+    if (!picked) return
+    if (batchMode) exitBatchMode()
+    openBatchDialog(infos, joinPath(picked, playlistName), { playlistName })
+  }
+
+  const openBatchDialog = (infos, dir, meta) => {
     closeDialog()
     const total = infos.length
     const qualities = getBatchQualities(infos)
+    const playlistName = (meta && meta.playlistName) || ''
     let batchDir = dir
-    let running = false
-    let cancelRequested = false
 
     const mask = document.createElement('div')
     mask.className = 'alx-dl-mask'
@@ -702,7 +1257,7 @@
     const head = document.createElement('div')
     head.className = 'alx-dl-head'
     const titleEl = document.createElement('span')
-    titleEl.textContent = TXT.batchDialogTitle
+    titleEl.textContent = playlistName ? TXT.playlistDialogTitle : TXT.batchDialogTitle
     const closeBtn = document.createElement('button')
     closeBtn.type = 'button'
     closeBtn.className = 'alx-dl-close'
@@ -714,13 +1269,14 @@
     song.className = 'alx-dl-song'
     const songName = document.createElement('div')
     songName.className = 'alx-dl-songname'
-    songName.textContent = fmt(TXT.batchChosen, { n: total })
+    songName.textContent = playlistName ? fmt(TXT.playlistChosen, { name: playlistName, n: total }) : fmt(TXT.batchChosen, { n: total })
     const songMeta = document.createElement('div')
     songMeta.className = 'alx-dl-songmeta'
-    songMeta.textContent = infos
-      .slice(0, 4)
-      .map((it) => it.name)
-      .join('、') + (total > 4 ? ' 等' : '')
+    songMeta.textContent =
+      infos
+        .slice(0, 4)
+        .map((it) => it.name)
+        .join('、') + (total > 4 ? ' 等' : '')
     song.append(songName, songMeta)
 
     const body = document.createElement('div')
@@ -729,81 +1285,14 @@
     label.className = 'alx-dl-label'
     label.textContent = TXT.batchQualityHint
 
-    const progressWrap = document.createElement('div')
-    progressWrap.className = 'alx-dl-progress'
-    progressWrap.style.display = 'none'
-    const progressBar = document.createElement('div')
-    progressBar.className = 'alx-dl-progress-bar'
-    progressWrap.appendChild(progressBar)
-
-    const statusEl = document.createElement('div')
-    statusEl.className = 'alx-dl-status'
-    const plistEl = document.createElement('div')
-    plistEl.className = 'alx-dl-plist'
-    const errEl = document.createElement('div')
-    errEl.className = 'alx-dl-err'
+    const chooseQuality = (quality) => {
+      enqueueDownloads(infos, quality, batchDir)
+      closeDialog()
+      if (batchMode) exitBatchMode()
+      toast(fmt(TXT.batchQueued, { n: total }))
+    }
 
     const qBtns = []
-    const setBusy = (busy) => {
-      running = busy
-      closeBtn.disabled = busy
-      changeBtn.disabled = busy
-      stopBtn.disabled = busy && cancelRequested
-    }
-
-    const addLog = (it, ok, extra) => {
-      const line = document.createElement('div')
-      line.className = 'alx-dl-pline ' + (ok ? 'alx-dl-ok' : 'alx-dl-fail')
-      line.textContent = (ok ? '✓ ' : '✗ ') + it.name + (it.singer ? ' - ' + it.singer : '') + (extra ? '：' + extra : '')
-      plistEl.appendChild(line)
-      plistEl.scrollTop = plistEl.scrollHeight
-    }
-
-    const runBatch = async (quality) => {
-      if (running) return
-      cancelRequested = false
-      setBusy(true)
-      label.style.display = 'none'
-      for (const b of qBtns) b.style.display = 'none'
-      progressWrap.style.display = 'block'
-      stopBtn.style.display = 'inline'
-      statusEl.textContent = fmt(TXT.batchProgress, { i: 1, n: total, name: infos[0].name })
-      let ok = 0
-      let fail = 0
-      let stopped = false
-      for (let i = 0; i < total; i++) {
-        if (cancelRequested) {
-          stopped = true
-          break
-        }
-        const it = infos[i]
-        statusEl.textContent = fmt(TXT.batchProgress, { i: i + 1, n: total, name: it.name + (it.singer ? ' - ' + it.singer : '') })
-        progressBar.style.width = Math.round((i / total) * 100) + '%'
-        try {
-          const res = await window.testData.executeCommand(COMMAND, [it, quality, batchDir])
-          ok++
-          const actualQuality = res && res.quality ? res.quality : quality
-          addLog(it, true, actualQuality !== quality ? fmt(TXT.degraded, { q: qualityLabel(actualQuality) }) : '')
-        } catch (error) {
-          fail++
-          addLog(it, false, /not found/i.test(String((error && error.message) || error)) ? TXT.extMissing : firstLine(error))
-        }
-        progressBar.style.width = Math.round(((i + 1) / total) * 100) + '%'
-      }
-      running = false
-      closeBtn.disabled = false
-      changeBtn.disabled = false
-      stopBtn.style.display = 'none'
-      if (stopped) {
-        statusEl.textContent = fmt(TXT.batchStopped, { ok, fail, total })
-      } else if (!fail) {
-        statusEl.textContent = fmt(TXT.batchDoneAll, { ok, total })
-      } else {
-        statusEl.textContent = fmt(TXT.batchDone, { ok, fail })
-      }
-      exitBatchMode()
-    }
-
     for (const q of qualities) {
       const btn = document.createElement('button')
       btn.type = 'button'
@@ -819,48 +1308,41 @@
         btn.appendChild(sizeEl)
       }
       btn.addEventListener('click', () => {
-        void runBatch(q.quality)
+        chooseQuality(q.quality)
       })
       qBtns.push(btn)
     }
-    body.append(label, ...qBtns, progressWrap, statusEl, plistEl, errEl)
+    body.append(label, ...qBtns)
+    if (playlistName) {
+      const folderHint = document.createElement('div')
+      folderHint.className = 'alx-dl-label alx-dl-folderhint'
+      folderHint.textContent = fmt(TXT.playlistFolderLabel, { name: sanitizeFolderName(playlistName) })
+      body.appendChild(folderHint)
+    }
 
     const foot = document.createElement('div')
     foot.className = 'alx-dl-foot'
     const dirEl = document.createElement('span')
     dirEl.className = 'alx-dl-dir'
-    dirEl.textContent = TXT.saving + '…'
     const changeBtn = document.createElement('button')
     changeBtn.type = 'button'
     changeBtn.className = 'alx-dl-link'
     changeBtn.textContent = TXT.change
-    const stopBtn = document.createElement('button')
-    stopBtn.type = 'button'
-    stopBtn.className = 'alx-dl-link alx-dl-stop'
-    stopBtn.textContent = TXT.stopDownload
-    stopBtn.style.display = 'none'
-    stopBtn.addEventListener('click', () => {
-      if (!running) return
-      cancelRequested = true
-      stopBtn.disabled = true
-      statusEl.textContent = TXT.stopping
-    })
-    foot.append(dirEl, changeBtn, stopBtn)
+    foot.append(dirEl, changeBtn)
 
     panel.append(head, song, body, foot)
 
     const refreshDir = () => {
-      const text = TXT.saving + batchDir
-      if (dirEl.textContent !== text) dirEl.textContent = text
+      dirEl.textContent = TXT.saving + batchDir
+      dirEl.title = batchDir
     }
     refreshDir()
 
     changeBtn.addEventListener('click', async () => {
-      if (running) return
       try {
-        const picked = await pickFolder(batchDir)
+        const picked = await pickFolder(playlistName ? dirnameOf(batchDir) : batchDir)
         if (!picked) return
-        batchDir = picked
+        batchDir = playlistName ? joinPath(picked, playlistName) : picked
         refreshDir()
       } catch (error) {
         toast(TXT.dirChangeFailed + String((error && error.message) || error), true)
@@ -888,7 +1370,7 @@
     document.addEventListener('keydown', onKeydown, true)
 
     document.body.appendChild(mask)
-    activeDialog = { mask, blockClose: () => running }
+    activeDialog = { mask }
   }
 
   // ================= 列表按钮注入 =================
@@ -932,6 +1414,7 @@
     }
     injectBatchButtons()
     updateBatchBar()
+    ensureNavItem()
   }
 
   let scanTimer = 0
@@ -949,10 +1432,30 @@
 
   const boot = () => {
     hookIpc()
+    tasks = loadTasks()
+    saveTasks()
+    ensureNavItem()
     scanRows()
     window.addEventListener('hashchange', () => {
+      closeDownloadsView()
       if (batchMode || batchSelected.size) exitBatchMode()
+      scheduleScan()
     })
+    document.addEventListener(
+      'click',
+      (e) => {
+        if (!downloadsOpen) return
+        const target = e.target
+        if (!(target instanceof Element)) return
+        if (target.closest('.alx-dl-view') || target.closest('.alx-dl-navitem')) return
+        if (target.closest('.aside')) {
+          closeDownloadsView()
+          return
+        }
+        if (target.closest('a') || target.closest('.link')) closeDownloadsView()
+      },
+      true
+    )
     const observer = new MutationObserver(() => {
       hookIpc()
       scheduleScan()
