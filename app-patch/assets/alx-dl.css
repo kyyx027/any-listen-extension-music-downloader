@@ -411,8 +411,8 @@
 
 .alx-dl-view {
   position: absolute;
-  inset: 0;
-  z-index: 20;
+  inset: 54px 0 0;
+  z-index: 1;
   display: flex;
   flex-flow: column nowrap;
   overflow: hidden;
@@ -423,24 +423,31 @@
 .alx-dl-vhead {
   display: flex;
   flex: none;
-  gap: 12px;
-  align-items: center;
-  padding: 16px 20px 12px;
-  border-bottom: 1px solid var(--color-primary-light-100-alpha-400, rgb(128 128 128 / 15%));
+  flex-wrap: wrap;
+  gap: 10px 16px;
+  align-items: flex-end;
+  padding: 10px 15px 12px;
+}
+
+.alx-dl-vhead-info {
+  flex: 1;
+  min-width: 160px;
 }
 
 .alx-dl-vtitle {
   flex: none;
-  font-size: 18px;
-  font-weight: 600;
+  font-size: 24px;
+  font-weight: 400;
+  line-height: 1.2;
+  color: var(--color-font, #424242);
 }
 
 .alx-dl-vsummary {
-  flex: 1;
   min-width: 0;
+  margin-top: 4px;
   overflow: hidden;
-  font-size: 12px;
-  color: var(--color-font-label, #888);
+  font-size: 13px;
+  color: var(--color-font-label, #9b9b9b);
   text-overflow: ellipsis;
   white-space: nowrap;
 }
@@ -448,7 +455,22 @@
 .alx-dl-vactions {
   display: flex;
   flex: none;
+  flex-wrap: wrap;
   gap: 8px;
+  align-items: center;
+}
+
+.alx-dl-vactions .alx-dl-bbtn {
+  padding: 8px 12px;
+  font-size: 14px;
+  line-height: 1.2;
+  color: var(--color-primary, rgb(79 98 208 / 90%));
+  background-color: var(--color-primary-light-400-alpha-300, rgb(183 190 236 / 30%));
+  border-radius: 3px;
+}
+
+.alx-dl-vactions .alx-dl-bbtn:hover:not(:disabled) {
+  background-color: var(--color-primary-light-300-alpha-400, rgb(165 174 231 / 40%));
 }
 
 .alx-dl-vlist {
@@ -573,4 +595,184 @@
   margin-top: 8px;
   color: var(--color-primary-font, #3b9cff);
   word-break: break-all;
+}
+
+/* ===== 下载队列控制 / 分组列表 ===== */
+.alx-dl-vconcurrency {
+  display: inline-flex;
+  gap: 8px;
+  align-items: center;
+  font-size: 13px;
+  color: var(--color-font-label, #9b9b9b);
+  white-space: nowrap;
+}
+
+.alx-dl-vconc-group {
+  display: inline-flex;
+  gap: 4px;
+  align-items: center;
+}
+
+.alx-dl-vconc-btn {
+  padding: 5px 9px;
+  font-size: 13px;
+  line-height: 1.2;
+  color: var(--color-primary, rgb(79 98 208 / 90%));
+  cursor: pointer;
+  background-color: var(--color-primary-light-400-alpha-300, rgb(183 190 236 / 30%));
+  border: none;
+  border-radius: 3px;
+}
+
+.alx-dl-vconc-btn:hover {
+  background-color: var(--color-primary-light-300-alpha-400, rgb(165 174 231 / 40%));
+}
+
+.alx-dl-vconc-btn.active {
+  color: #fff;
+  background-color: var(--color-primary, #4f62d0);
+}
+
+.alx-dl-vrowactions {
+  display: flex;
+  flex: none;
+  gap: 6px;
+  align-items: center;
+}
+
+.alx-dl-vactbtn {
+  padding: 4px 9px;
+  font-size: 12px;
+}
+
+.alx-dl-vrow-paused .alx-dl-vstatus {
+  color: #d97706;
+}
+
+.alx-dl-vrow-paused .alx-dl-vbar,
+.alx-dl-vbar.alx-dl-vbar-paused {
+  background-color: #d97706;
+}
+
+.alx-dl-vgroup {
+  margin: 8px 0;
+  overflow: hidden;
+  border: 1px solid var(--color-primary-light-100-alpha-400, rgb(128 128 128 / 15%));
+  border-radius: 8px;
+}
+
+.alx-dl-vgroup-head {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  padding: 10px 12px;
+  cursor: pointer;
+  user-select: none;
+  background-color: var(--color-primary-light-100-alpha-100, rgb(128 128 128 / 4%));
+  transition: background-color 0.2s ease;
+}
+
+.alx-dl-vgroup-head:hover {
+  background-color: var(--color-primary-background-hover, rgb(128 128 128 / 8%));
+}
+
+.alx-dl-vgroup-toggle {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  color: var(--color-font-label, #888);
+  cursor: pointer;
+  background: transparent;
+  border: none;
+  border-radius: 4px;
+  transition: transform 0.18s ease, background-color 0.2s ease;
+}
+
+.alx-dl-vgroup-toggle:hover {
+  background-color: var(--color-button-background-hover, rgb(128 128 128 / 15%));
+}
+
+.alx-dl-vgroup-toggle svg {
+  width: 16px;
+  height: 16px;
+  fill: currentcolor;
+  transition: transform 0.18s ease;
+}
+
+.alx-dl-vgroup-open .alx-dl-vgroup-toggle svg {
+  transform: rotate(90deg);
+}
+
+.alx-dl-vgroup-main {
+  flex: 1;
+  min-width: 0;
+}
+
+.alx-dl-vgroup-name {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  min-width: 0;
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.alx-dl-vgroup-title {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.alx-dl-vgroup-count {
+  flex: none;
+  padding: 1px 7px;
+  font-size: 11px;
+  font-weight: 400;
+  color: var(--color-font-label, #888);
+  background-color: var(--color-button-background, #eee);
+  border-radius: 9px;
+}
+
+.alx-dl-vgroup-sub {
+  margin-top: 3px;
+  overflow: hidden;
+  font-size: 12px;
+  color: var(--color-font-label, #888);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.alx-dl-vgroup-right {
+  flex: none;
+  width: 180px;
+}
+
+.alx-dl-vgroup-children {
+  padding: 2px 8px 6px 26px;
+  border-top: 1px solid var(--color-primary-light-100-alpha-400, rgb(128 128 128 / 12%));
+}
+
+.alx-dl-vrow-child {
+  padding: 8px 8px;
+}
+
+.alx-dl-vrow-child + .alx-dl-vrow-child {
+  border-top: 1px solid var(--color-primary-light-100-alpha-400, rgb(128 128 128 / 10%));
+}
+
+.alx-dl-vloadmore {
+  display: block;
+  width: 100%;
+  margin: 6px 0 2px;
+  font-size: 12px;
+  color: var(--color-primary-font, #3b9cff);
+  background-color: transparent;
+}
+
+.alx-dl-vloadmore:hover:not(:disabled) {
+  background-color: var(--color-primary-background-hover, rgb(128 128 128 / 8%));
 }

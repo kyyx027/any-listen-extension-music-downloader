@@ -63,6 +63,29 @@
     dlCountSummary: ZH_LOCALE ? '共 {n} 条 · 进行中 {active} 条' : '{n} records · {active} active',
     dlMeta: ZH_LOCALE ? '{q} · {path}' : '{q} · {path}',
     dlSize: ZH_LOCALE ? '已下载 {size}' : '{size} downloaded',
+    stPaused: ZH_LOCALE ? '已暂停' : 'Paused',
+    pause: ZH_LOCALE ? '暂停' : 'Pause',
+    resume: ZH_LOCALE ? '继续' : 'Resume',
+    redownload: ZH_LOCALE ? '重新下载' : 'Redownload',
+    pauseAll: ZH_LOCALE ? '全部暂停' : 'Pause all',
+    resumeAll: ZH_LOCALE ? '全部开始' : 'Resume all',
+    concurrencyLabel: ZH_LOCALE ? '同时下载' : 'Concurrent',
+    concurrencyUnit: ZH_LOCALE ? '{n} 个' : '{n}',
+    dlCountSummary2: ZH_LOCALE ? '共 {n} 个任务 · 进行中 {active} · 已暂停 {paused}' : '{n} tasks · {active} active · {paused} paused',
+    groupCount: ZH_LOCALE ? '{n} 首' : '{n} songs',
+    groupSubActive: ZH_LOCALE ? '{done}/{total} 已完成 · {active} 个进行中' : '{done}/{total} done · {active} active',
+    groupSubPaused: ZH_LOCALE ? '{done}/{total} 已完成 · {paused} 个已暂停' : '{done}/{total} done · {paused} paused',
+    groupSubFailed: ZH_LOCALE ? '{done}/{total} 已完成 · {failed} 个失败' : '{done}/{total} done · {failed} failed',
+    groupSubDone: ZH_LOCALE ? '{total} 首全部完成' : 'All {total} done',
+    groupSubQueued: ZH_LOCALE ? '{done}/{total} 已完成 · {queued} 个排队中' : '{done}/{total} done · {queued} queued',
+    loadMore: ZH_LOCALE ? '加载更多（剩余 {n} 首）' : 'Load more ({n} left)',
+    missingInfo: ZH_LOCALE ? '缺少这首歌的缓存信息，请重新选择歌曲下载' : 'Cached song info is missing, please choose the song again',
+    pausedToast: ZH_LOCALE ? '已暂停下载' : 'Download paused',
+    resumedToast: ZH_LOCALE ? '已继续下载' : 'Download resumed',
+    redownloadToast: ZH_LOCALE ? '已重新加入下载' : 'Added back to downloads',
+    noDownloadToPause: ZH_LOCALE ? '当前没有可暂停的下载' : 'Nothing to pause',
+    noPausedDownload: ZH_LOCALE ? '当前没有已暂停的下载' : 'No paused downloads',
+    groupBatch: ZH_LOCALE ? '批量下载' : 'Batch download',
   }
   const QUALITY_LABELS = {
     master: ['母带 MASTER', 'Master'],
@@ -786,16 +809,43 @@ const pickFolder = async (defaultPath, title) => {
     return arr.filter((it) => it && typeof it.name === 'string')
   }
 
-  // ================= 后台下载队列与下载列表 =================
+// ================= 后台下载队列与下载列表 =================
 
   const PROGRESS_CMD = EXT_ID + ':downloadProgress'
+  const CANCEL_CMD = EXT_ID + ':cancelDownload'
   const TASK_STORE_KEY = 'alx-dl-tasks-v1'
-  const MAX_TASKS = 300
-  const queue = []
-  let activeTaskId = ''
-  let taskSeq = 0
+  const MAX_TASKS = 20000
+  const GROUP_PAGE = 200
+
   let tasks = []
+  const taskById = new Map()
   const taskInfos = new Map()
+  const pendingQueue = []
+  const runningTasks = new Map()
+  let runSeq = 0
+  let taskSeq = 0
+  let concurrency = 2
+  const expandedGroups = new Set()
+  const knownGroups = new Set()
+  const groupLimits = new Map()
+
+  const compactInfo = (info) => {
+    const meta = (info && info.meta) || {}
+    return {
+      id: typeof info.id === 'string' ? info.id : undefined,
+      name: String((info && info.name) || ''),
+      singer: String((info && info.singer) || ''),
+      interval: info.interval == null ? null : info.interval,
+      isLocal: false,
+      meta: {
+        musicId: meta.musicId == null ? '' : String(meta.musicId),
+        albumName: typeof meta.albumName === 'string' ? meta.albumName : '',
+        albumId: meta.albumId == null ? undefined : String(meta.albumId),
+        source: typeof meta.source === 'string' ? meta.source : '',
+        picUrl: typeof meta.picUrl === 'string' ? meta.picUrl : null,
+      },
+    }
+  }
 
   const loadTasks = () => {
     try {
@@ -807,7 +857,8 @@ const pickFolder = async (defaultPath, title) => {
         .map((t) => {
           if (!t || typeof t !== 'object') return null
           const active = t.status === 'queued' || t.status === 'downloading'
-          const status = t.status === 'done' || t.status === 'failed' ? t.status : active ? 'failed' : 'failed'
+          const status = t.status === 'done' || t.status === 'failed' || t.status === 'paused' ? t.status : 'failed'
+          const info = t.info && typeof t.info === 'object' && typeof t.info.name === 'string' ? t.info : null
           return {
             id: String(t.id || ''),
             name: String(t.name || ''),
@@ -825,6 +876,10 @@ const pickFolder = async (defaultPath, title) => {
             error: t.error ? String(t.error) : active ? TXT.stInterrupted : '',
             ts: Number(t.ts) || Date.now(),
             finishedTs: Number(t.finishedTs) || 0,
+            groupId: typeof t.groupId === 'string' ? t.groupId : '',
+            groupName: typeof t.groupName === 'string' ? t.groupName : '',
+            groupKind: typeof t.groupKind === 'string' ? t.groupKind : '',
+            info,
           }
         })
         .filter((t) => t && t.id)
@@ -852,13 +907,26 @@ const pickFolder = async (defaultPath, title) => {
         error: t.error,
         ts: t.ts,
         finishedTs: t.finishedTs,
+        groupId: t.groupId,
+        groupName: t.groupName,
+        groupKind: t.groupKind,
+        info: t.info || null,
       }))
       window.localStorage.setItem(TASK_STORE_KEY, JSON.stringify(list))
     } catch {}
   }
 
+  const rebuildTaskIndex = () => {
+    taskById.clear()
+    for (const t of tasks) {
+      taskById.set(t.id, t)
+      if (t.info) taskInfos.set(t.id, t.info)
+    }
+  }
+
   const isActiveTask = (t) => t.status === 'queued' || t.status === 'downloading'
   const activeTaskCount = () => tasks.reduce((n, t) => n + (isActiveTask(t) ? 1 : 0), 0)
+  const pausedTaskCount = () => tasks.reduce((n, t) => n + (t.status === 'paused' ? 1 : 0), 0)
 
   const formatBytes = (bytes) => {
     const n = Number(bytes) || 0
@@ -874,7 +942,13 @@ const pickFolder = async (defaultPath, title) => {
   let downloadsListEl = null
   let downloadsSummaryEl = null
   let downloadsOpen = false
+  let dlPauseAllBtn = null
+  let dlResumeAllBtn = null
+  let dlClearDoneBtn = null
+  let dlClearAllBtn = null
+  let dlConcBtns = []
   const downloadsRowRefs = new Map()
+  const groupRefs = new Map()
 
   const updateNavBadge = () => {
     if (!navBadgeEl) return
@@ -933,6 +1007,10 @@ const pickFolder = async (defaultPath, title) => {
       const p = Math.round(t.progress)
       return p > 0 ? TXT.stDownloading + ' ' + Math.min(99, p) + '%' : TXT.stDownloading + '…'
     }
+    if (t.status === 'paused') {
+      const p = Math.round(t.progress)
+      return '⏸ ' + TXT.stPaused + (p > 0 ? ' ' + Math.min(99, p) + '%' : '')
+    }
     if (t.status === 'done') return '✓ ' + TXT.stDone
     return '✗ ' + TXT.stFailed
   }
@@ -954,28 +1032,51 @@ const pickFolder = async (defaultPath, title) => {
     refs.rowEl.dataset.status = t.status
     refs.rowEl.classList.toggle('alx-dl-vrow-fail', t.status === 'failed')
     refs.rowEl.classList.toggle('alx-dl-vrow-done', t.status === 'done')
+    refs.rowEl.classList.toggle('alx-dl-vrow-paused', t.status === 'paused')
     let pct = 0
     let indeterminate = false
     if (t.status === 'done') pct = 100
     else if (t.status === 'downloading' && t.progress < 0) indeterminate = true
     else if (t.status === 'downloading') pct = Math.max(2, Math.min(99, t.progress))
+    else if (t.status === 'paused') pct = Math.max(2, Math.min(99, t.progress))
     else if (t.status === 'failed') pct = Math.max(0, Math.min(99, t.progress))
     refs.barEl.classList.toggle('alx-dl-vbar-indeterminate', indeterminate)
-    if (!indeterminate) refs.barEl.style.width = pct + '%'
-    else refs.barEl.style.width = '100%'
+    refs.barEl.classList.toggle('alx-dl-vbar-paused', t.status === 'paused')
+    refs.barEl.style.width = indeterminate ? '100%' : pct + '%'
     const metaText = taskMetaText(t)
     if (refs.metaEl && refs.metaEl.textContent !== metaText) refs.metaEl.textContent = metaText
     if (t.status === 'done' && t.path && !refs.donePath) refs.donePath = t.path
+    if (refs.primaryBtn) {
+      const label = t.status === 'paused' ? TXT.resume : t.status === 'done' || t.status === 'failed' ? TXT.redownload : TXT.pause
+      if (refs.primaryBtn.textContent !== label) refs.primaryBtn.textContent = label
+      refs.primaryBtn.dataset.act = t.status === 'paused' ? 'resume' : t.status === 'done' || t.status === 'failed' ? 'redownload' : 'pause'
+    }
+    if (refs.secondaryBtn) {
+      const showRedo = t.status === 'paused'
+      const display = showRedo ? '' : 'none'
+      if (refs.secondaryBtn.style.display !== display) refs.secondaryBtn.style.display = display
+    }
   }
 
   const updateTaskRow = (t) => {
-    if (!downloadsOpen) return
-    applyTaskRowState(t, downloadsRowRefs.get(t.id))
+    if (downloadsOpen) applyTaskRowState(t, downloadsRowRefs.get(t.id))
+    if (t.groupId) updateGroupHeader(t.groupId)
   }
 
-  const buildTaskRow = (t) => {
+  const mkRowBtn = (cls, onClick) => {
+    const b = document.createElement('button')
+    b.type = 'button'
+    b.className = 'alx-dl-bbtn alx-dl-vactbtn ' + cls
+    b.addEventListener('click', (e) => {
+      e.stopPropagation()
+      onClick()
+    })
+    return b
+  }
+
+  const buildTaskRow = (t, child) => {
     const row = document.createElement('div')
-    row.className = 'alx-dl-vrow'
+    row.className = 'alx-dl-vrow' + (child ? ' alx-dl-vrow-child' : '')
     row.dataset.id = t.id
     const main = document.createElement('div')
     main.className = 'alx-dl-vmain'
@@ -997,18 +1098,206 @@ const pickFolder = async (defaultPath, title) => {
     barWrap.appendChild(barEl)
     right.append(statusEl, barWrap)
 
-    row.append(main, right)
-    const refs = { rowEl: row, statusEl, barEl, metaEl, donePath: '' }
+    const actions = document.createElement('div')
+    actions.className = 'alx-dl-vrowactions'
+    const primaryBtn = mkRowBtn('', () => {
+      if (t.status === 'downloading' || t.status === 'queued') pauseTask(t.id)
+      else if (t.status === 'paused') resumeTask(t.id)
+      else redownloadTask(t.id)
+    })
+    const secondaryBtn = mkRowBtn('', () => redownloadTask(t.id))
+    secondaryBtn.textContent = TXT.redownload
+    actions.append(primaryBtn, secondaryBtn)
+
+    row.append(main, right, actions)
+    const refs = { rowEl: row, statusEl, barEl, metaEl, donePath: '', primaryBtn, secondaryBtn }
     applyTaskRowState(t, refs)
     return { row, refs }
+  }
+
+  const updateGroupHeader = (groupId, force) => {
+    if (!groupId) return
+    const refs = groupRefs.get(groupId)
+    if (!refs) return
+    const now = Date.now()
+    if (!force && now - refs.lastUpdate < 400) return
+    refs.lastUpdate = now
+    const list = refs.tasksArr
+    const total = list.length
+    let done = 0
+    let failed = 0
+    let paused = 0
+    let downloading = 0
+    let queued = 0
+    let sum = 0
+    let indet = false
+    for (const t of list) {
+      if (t.status === 'done') {
+        done++
+        sum += 100
+      } else if (t.status === 'failed') {
+        failed++
+        sum += Math.max(0, Math.min(99, t.progress || 0))
+      } else if (t.status === 'paused') {
+        paused++
+        sum += Math.max(0, Math.min(99, t.progress || 0))
+      } else if (t.status === 'queued') {
+        queued++
+      } else if (t.status === 'downloading') {
+        downloading++
+        if (t.progress < 0) indet = true
+        else sum += Math.max(0, Math.min(99, t.progress || 0))
+      }
+    }
+    const active = downloading + queued
+    let sub = fmt(TXT.groupSubDone, { total })
+    if (downloading > 0) sub = fmt(TXT.groupSubActive, { done, total, active })
+    else if (queued > 0) sub = fmt(TXT.groupSubQueued, { done, total, queued })
+    else if (paused > 0) sub = fmt(TXT.groupSubPaused, { done, total, paused })
+    else if (failed > 0) sub = fmt(TXT.groupSubFailed, { done, total, failed })
+    if (refs.subEl.textContent !== sub) refs.subEl.textContent = sub
+    const pct = total ? Math.min(100, sum / total) : 0
+    refs.barEl.classList.toggle('alx-dl-vbar-indeterminate', indet)
+    refs.barEl.style.width = indet ? '100%' : Math.max(0, pct).toFixed(1) + '%'
+    refs.rowEl.classList.toggle('alx-dl-vgroup-hasactive', active > 0)
+  }
+
+  const renderGroupChildren = (refs) => {
+    refs.childrenEl.innerHTML = ''
+    const groupId = refs.groupId
+    const limit = Math.max(GROUP_PAGE, groupLimits.get(groupId) || GROUP_PAGE)
+    const list = refs.tasksArr.slice(0, Math.min(limit, refs.tasksArr.length))
+    for (const t of list) {
+      const { row, refs: r } = buildTaskRow(t, true)
+      refs.childrenEl.appendChild(row)
+      downloadsRowRefs.set(t.id, r)
+    }
+    if (refs.tasksArr.length > list.length) {
+      const remain = refs.tasksArr.length - list.length
+      const more = document.createElement('button')
+      more.type = 'button'
+      more.className = 'alx-dl-bbtn alx-dl-vloadmore'
+      more.textContent = fmt(TXT.loadMore, { n: remain })
+      more.addEventListener('click', (e) => {
+        e.stopPropagation()
+        groupLimits.set(groupId, limit + GROUP_PAGE)
+        renderGroupChildren(refs)
+        updateGroupHeader(groupId, true)
+      })
+      refs.childrenEl.appendChild(more)
+    }
+  }
+
+  const toggleGroup = (groupId) => {
+    const refs = groupRefs.get(groupId)
+    if (!refs) return
+    if (expandedGroups.has(groupId)) {
+      expandedGroups.delete(groupId)
+      refs.childrenEl.style.display = 'none'
+      refs.childrenEl.innerHTML = ''
+      for (const t of refs.tasksArr) downloadsRowRefs.delete(t.id)
+      refs.rowEl.classList.remove('alx-dl-vgroup-open')
+      refs.toggleEl.setAttribute('aria-expanded', 'false')
+    } else {
+      expandedGroups.add(groupId)
+      refs.childrenEl.style.display = ''
+      renderGroupChildren(refs)
+      refs.rowEl.classList.add('alx-dl-vgroup-open')
+      refs.toggleEl.setAttribute('aria-expanded', 'true')
+    }
+  }
+
+  const buildGroupNode = (groupId, list) => {
+    const first = list[0] || {}
+    const name = first.groupName || TXT.groupBatch
+    if (!knownGroups.has(groupId)) {
+      knownGroups.add(groupId)
+      if (list.length <= 30) expandedGroups.add(groupId)
+      groupLimits.set(groupId, Math.min(list.length, GROUP_PAGE))
+    }
+    const expanded = expandedGroups.has(groupId)
+    const wrap = document.createElement('div')
+    wrap.className = 'alx-dl-vgroup' + (expanded ? ' alx-dl-vgroup-open' : '')
+    wrap.dataset.groupId = groupId
+    const head = document.createElement('div')
+    head.className = 'alx-dl-vgroup-head'
+    const toggleEl = document.createElement('button')
+    toggleEl.type = 'button'
+    toggleEl.className = 'alx-dl-vgroup-toggle'
+    toggleEl.setAttribute('aria-expanded', expanded ? 'true' : 'false')
+    toggleEl.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 5l7 7-7 7z"/></svg>'
+    const main = document.createElement('div')
+    main.className = 'alx-dl-vgroup-main'
+    const nameEl = document.createElement('div')
+    nameEl.className = 'alx-dl-vgroup-name'
+    const nameText = document.createElement('span')
+    nameText.className = 'alx-dl-vgroup-title'
+    nameText.textContent = name
+    nameText.title = name
+    const countEl = document.createElement('span')
+    countEl.className = 'alx-dl-vgroup-count'
+    countEl.textContent = fmt(TXT.groupCount, { n: list.length })
+    nameEl.append(nameText, countEl)
+    const subEl = document.createElement('div')
+    subEl.className = 'alx-dl-vgroup-sub'
+    main.append(nameEl, subEl)
+
+    const right = document.createElement('div')
+    right.className = 'alx-dl-vgroup-right'
+    const barWrap = document.createElement('div')
+    barWrap.className = 'alx-dl-vprogress'
+    const barEl = document.createElement('div')
+    barEl.className = 'alx-dl-vbar'
+    barWrap.appendChild(barEl)
+    right.append(barWrap)
+
+    head.append(toggleEl, main, right)
+    head.addEventListener('click', (e) => {
+      e.stopPropagation()
+      toggleGroup(groupId)
+    })
+
+    const childrenEl = document.createElement('div')
+    childrenEl.className = 'alx-dl-vgroup-children'
+    childrenEl.style.display = expanded ? '' : 'none'
+    wrap.append(head, childrenEl)
+    groupRefs.set(groupId, {
+      groupId,
+      rowEl: wrap,
+      toggleEl,
+      nameEl,
+      countEl,
+      subEl,
+      barEl,
+      childrenEl,
+      tasksArr: list,
+      lastUpdate: 0,
+    })
+    if (expanded) renderGroupChildren(groupRefs.get(groupId))
+    updateGroupHeader(groupId, true)
+    return wrap
+  }
+
+  const updateSummary = () => {
+    if (downloadsSummaryEl) {
+      downloadsSummaryEl.textContent = fmt(TXT.dlCountSummary2, {
+        n: tasks.length,
+        active: activeTaskCount(),
+        paused: pausedTaskCount(),
+      })
+    }
+    if (dlPauseAllBtn) dlPauseAllBtn.disabled = !tasks.some(isActiveTask)
+    if (dlResumeAllBtn) dlResumeAllBtn.disabled = !tasks.some((t) => t.status === 'paused')
+    if (dlClearDoneBtn) dlClearDoneBtn.disabled = !tasks.some((t) => t.status === 'done')
+    if (dlClearAllBtn) dlClearAllBtn.disabled = !tasks.length
   }
 
   const renderTasksView = () => {
     if (!downloadsListEl) return
     downloadsRowRefs.clear()
+    groupRefs.clear()
     downloadsListEl.innerHTML = ''
-    const active = activeTaskCount()
-    if (downloadsSummaryEl) downloadsSummaryEl.textContent = fmt(TXT.dlCountSummary, { n: tasks.length, active })
+    updateSummary()
     if (!tasks.length) {
       const empty = document.createElement('div')
       empty.className = 'alx-dl-vempty'
@@ -1016,10 +1305,28 @@ const pickFolder = async (defaultPath, title) => {
       downloadsListEl.appendChild(empty)
       return
     }
+    const groupMap = new Map()
     for (const t of tasks) {
-      const { row, refs } = buildTaskRow(t)
-      downloadsListEl.appendChild(row)
-      downloadsRowRefs.set(t.id, refs)
+      if (!t.groupId) continue
+      let arr = groupMap.get(t.groupId)
+      if (!arr) {
+        arr = []
+        groupMap.set(t.groupId, arr)
+      }
+      arr.push(t)
+    }
+    const seenGroups = new Set()
+    for (const t of tasks) {
+      if (t.groupId) {
+        if (seenGroups.has(t.groupId)) continue
+        seenGroups.add(t.groupId)
+        const node = buildGroupNode(t.groupId, groupMap.get(t.groupId) || [])
+        downloadsListEl.appendChild(node)
+      } else {
+        const { row, refs } = buildTaskRow(t, false)
+        downloadsListEl.appendChild(row)
+        downloadsRowRefs.set(t.id, refs)
+      }
     }
   }
 
@@ -1030,11 +1337,14 @@ const pickFolder = async (defaultPath, title) => {
 
     const head = document.createElement('div')
     head.className = 'alx-dl-vhead'
+    const headInfo = document.createElement('div')
+    headInfo.className = 'alx-dl-vhead-info'
     const title = document.createElement('div')
     title.className = 'alx-dl-vtitle'
     title.textContent = TXT.downloadsTitle
     const summary = document.createElement('div')
     summary.className = 'alx-dl-vsummary'
+    headInfo.append(title, summary)
     const actions = document.createElement('div')
     actions.className = 'alx-dl-vactions'
     const mkBtn = (text, onClick) => {
@@ -1048,20 +1358,34 @@ const pickFolder = async (defaultPath, title) => {
       })
       return b
     }
-    const clearDoneBtn = mkBtn(TXT.clearDone, () => {
-      tasks = tasks.filter((t) => isActiveTask(t) || t.status !== 'done')
-      saveTasks()
-      updateNavBadge()
-      renderTasksView()
-    })
-    const clearAllBtn = mkBtn(TXT.clearAll, () => {
-      tasks = tasks.filter((t) => isActiveTask(t))
-      saveTasks()
-      updateNavBadge()
-      renderTasksView()
-    })
-    actions.append(clearDoneBtn, clearAllBtn)
-    head.append(title, summary, actions)
+    const concWrap = document.createElement('label')
+    concWrap.className = 'alx-dl-vconcurrency'
+    const concLabel = document.createElement('span')
+    concLabel.textContent = TXT.concurrencyLabel
+    const concGroup = document.createElement('div')
+    concGroup.className = 'alx-dl-vconc-group'
+    dlConcBtns = []
+    for (const n of [1, 2, 3]) {
+      const btn = document.createElement('button')
+      btn.type = 'button'
+      btn.className = 'alx-dl-vconc-btn'
+      btn.dataset.n = String(n)
+      btn.textContent = fmt(TXT.concurrencyUnit, { n })
+      btn.addEventListener('click', (e) => {
+        e.stopPropagation()
+        setConcurrency(n, true)
+      })
+      concGroup.appendChild(btn)
+      dlConcBtns.push(btn)
+    }
+    concWrap.append(concLabel, concGroup)
+    syncConcButtons()
+    dlPauseAllBtn = mkBtn(TXT.pauseAll, () => pauseAllTasks())
+    dlResumeAllBtn = mkBtn(TXT.resumeAll, () => resumeAllTasks())
+    dlClearDoneBtn = mkBtn(TXT.clearDone, () => clearDoneTasks())
+    dlClearAllBtn = mkBtn(TXT.clearAll, () => clearAllTasks())
+    actions.append(concWrap, dlPauseAllBtn, dlResumeAllBtn, dlClearDoneBtn, dlClearAllBtn)
+    head.append(headInfo, actions)
 
     const list = document.createElement('div')
     list.className = 'alx-dl-vlist'
@@ -1070,6 +1394,37 @@ const pickFolder = async (defaultPath, title) => {
     downloadsViewEl = view
     downloadsListEl = list
     downloadsSummaryEl = summary
+  }
+
+  const syncConcButtons = () => {
+    for (const btn of dlConcBtns) {
+      const active = Number(btn.dataset.n) === concurrency
+      btn.classList.toggle('active', active)
+      btn.setAttribute('aria-pressed', active ? 'true' : 'false')
+    }
+  }
+
+  const loadConcurrency = async () => {
+    try {
+      const cfg = await window.testData.getExtensionConfigValues(EXT_ID, ['maxConcurrentDownloads'])
+      const n = parseInt(cfg && cfg.maxConcurrentDownloads, 10)
+      if (n >= 1 && n <= 3) concurrency = n
+    } catch {}
+    syncConcButtons()
+    pumpQueue()
+  }
+
+  const setConcurrency = (n, save) => {
+    const next = Math.max(1, Math.min(3, parseInt(n, 10) || 2))
+    concurrency = next
+    syncConcButtons()
+    if (save) {
+      try {
+        void window.testData.updateExtensionSettings(EXT_ID, { maxConcurrentDownloads: String(next) })
+      } catch {}
+    }
+    updateSummary()
+    pumpQueue()
   }
 
   const openDownloadsView = () => {
@@ -1083,6 +1438,7 @@ const pickFolder = async (defaultPath, title) => {
     const own = navItemEl ? navItemEl.querySelector('a.link') : null
     if (own) own.classList.add('active')
     renderTasksView()
+    void loadConcurrency()
   }
 
   const closeDownloadsView = () => {
@@ -1093,36 +1449,64 @@ const pickFolder = async (defaultPath, title) => {
     if (own) own.classList.remove('active')
   }
 
-  const pumpQueue = async () => {
-    if (activeTaskId) return
-    while (queue.length) {
-      const id = queue.shift()
-      const task = tasks.find((t) => t.id === id)
-      if (!task || task.status !== 'queued') continue
-      activeTaskId = id
-      task.status = 'downloading'
-      task.progress = 0
+  const getTaskInfo = (task) => (task && task.info) || taskInfos.get(task && task.id) || null
+
+  const cancelExtTask = (id) => {
+    try {
+      void window.testData.executeCommand(CANCEL_CMD, [id]).catch(() => {})
+    } catch {}
+  }
+
+  const startTask = (task) => {
+    const runToken = ++runSeq
+    task.status = 'downloading'
+    task.progress = 0
+    task.received = 0
+    task.total = 0
+    task.error = ''
+    task.finishedTs = 0
+    runningTasks.set(task.id, runToken)
+    const info = getTaskInfo(task)
+    if (!info) {
+      runningTasks.delete(task.id)
+      task.status = 'failed'
+      task.error = TXT.missingInfo
+      task.finishedTs = Date.now()
+      saveTasks()
       updateNavBadge()
-      renderTasksView()
-      const info = taskInfos.get(id)
-      const poll = window.setInterval(async () => {
-        try {
-          const raw = await window.testData.executeCommand(PROGRESS_CMD, [id])
-          const p = Array.isArray(raw) ? raw[0] : raw
-          if (!p || !isActiveTask(task)) return
-          if (typeof p.received === 'number') task.received = p.received
-          if (typeof p.total === 'number' && p.total > 0) task.total = p.total
-          if (p.phase === 'saving') task.progress = 97
-          else if (p.phase === 'resolving') task.progress = Math.max(task.progress, 3)
-          else if (p.phase === 'downloading') {
-            if (typeof p.progress === 'number' && p.progress >= 0) task.progress = Math.max(task.progress, Math.min(97, p.progress))
-            else task.progress = -1
-          }
-          updateTaskRow(task)
-        } catch {}
-      }, 400)
+      updateTaskRow(task)
+      if (task.groupId) updateGroupHeader(task.groupId, true)
+      updateSummary()
+      return
+    }
+    updateNavBadge()
+    updateTaskRow(task)
+    if (task.groupId) updateGroupHeader(task.groupId, true)
+    updateSummary()
+    saveTasks()
+
+    const poll = window.setInterval(async () => {
       try {
-        const res = await window.testData.executeCommand(COMMAND, [info, task.qualityReq, task.dir, id])
+        const raw = await window.testData.executeCommand(PROGRESS_CMD, [task.id])
+        const p = Array.isArray(raw) ? raw[0] : raw
+        if (!p || task.status !== 'downloading' || runningTasks.get(task.id) !== runToken) return
+        if (p.phase === 'paused') return
+        if (typeof p.received === 'number') task.received = p.received
+        if (typeof p.total === 'number' && p.total > 0) task.total = p.total
+        if (p.phase === 'saving') task.progress = 97
+        else if (p.phase === 'resolving') task.progress = Math.max(task.progress, 3)
+        else if (p.phase === 'downloading') {
+          if (typeof p.progress === 'number' && p.progress >= 0) task.progress = Math.min(97, p.progress)
+          else task.progress = -1
+        }
+        updateTaskRow(task)
+      } catch {}
+    }, 400)
+
+    window.testData
+      .executeCommand(COMMAND, [info, task.qualityReq, task.dir, task.id])
+      .then((res) => {
+        if (task.status !== 'downloading' || runningTasks.get(task.id) !== runToken) return
         task.status = 'done'
         task.progress = 100
         task.quality = res && res.quality ? res.quality : task.qualityReq
@@ -1131,29 +1515,182 @@ const pickFolder = async (defaultPath, title) => {
         task.size = (res && res.size) || task.total || 0
         task.total = task.size
         task.error = ''
-      } catch (error) {
+      })
+      .catch((error) => {
+        if (task.status !== 'downloading' || runningTasks.get(task.id) !== runToken) return
         task.status = 'failed'
         if (task.progress < 0) task.progress = 0
         const raw = String((error && error.message) || error || 'unknown error')
         task.error = /not found/i.test(raw) ? TXT.extMissing : firstLine(raw)
+      })
+      .finally(() => {
+        window.clearInterval(poll)
+        if (runningTasks.get(task.id) !== runToken) return
+        runningTasks.delete(task.id)
+        if (task.status !== 'downloading') task.finishedTs = Date.now()
+        saveTasks()
+        updateNavBadge()
+        updateTaskRow(task)
+        if (task.groupId) updateGroupHeader(task.groupId, true)
+        updateSummary()
+        pumpQueue()
+      })
+  }
+
+  const pumpQueue = () => {
+    while (runningTasks.size < concurrency) {
+      let next = null
+      while (pendingQueue.length) {
+        const id = pendingQueue.shift()
+        const t = taskById.get(id)
+        if (t && t.status === 'queued' && !runningTasks.has(id)) {
+          next = t
+          break
+        }
       }
-      window.clearInterval(poll)
-      task.finishedTs = Date.now()
-      activeTaskId = ''
-      taskInfos.delete(id)
-      saveTasks()
-      updateNavBadge()
-      renderTasksView()
+      if (!next) break
+      startTask(next)
     }
   }
 
-  const enqueueDownloads = (infos, quality, dir) => {
+  const pauseTask = (id) => {
+    const t = taskById.get(id)
+    if (!t) return false
+    if (t.status === 'downloading') {
+      runningTasks.delete(id)
+      cancelExtTask(id)
+      t.status = 'paused'
+      t.error = ''
+    } else if (t.status === 'queued') {
+      t.status = 'paused'
+      t.error = ''
+    } else return false
+    saveTasks()
+    updateNavBadge()
+    updateTaskRow(t)
+    if (t.groupId) updateGroupHeader(t.groupId, true)
+    updateSummary()
+    pumpQueue()
+    return true
+  }
+
+  const pauseAllTasks = () => {
+    let changed = 0
+    const runningIds = Array.from(runningTasks.keys())
+    runningTasks.clear()
+    pendingQueue.length = 0
+    for (const id of runningIds) cancelExtTask(id)
+    for (const t of tasks) {
+      if (t.status === 'downloading' || t.status === 'queued') {
+        t.status = 'paused'
+        t.error = ''
+        changed++
+      }
+    }
+    if (!changed) {
+      toast(TXT.noDownloadToPause)
+      return
+    }
+    saveTasks()
+    updateNavBadge()
+    renderTasksView()
+  }
+
+  const resumeTask = (id) => {
+    const t = taskById.get(id)
+    if (!t || t.status !== 'paused') return false
+    t.status = 'queued'
+    t.error = ''
+    t.finishedTs = 0
+    pendingQueue.push(id)
+    saveTasks()
+    updateNavBadge()
+    updateTaskRow(t)
+    if (t.groupId) updateGroupHeader(t.groupId, true)
+    updateSummary()
+    pumpQueue()
+    return true
+  }
+
+  const resumeAllTasks = () => {
+    let changed = 0
+    for (const t of tasks) {
+      if (t.status === 'paused') {
+        t.status = 'queued'
+        t.error = ''
+        t.finishedTs = 0
+        pendingQueue.push(t.id)
+        changed++
+      }
+    }
+    if (!changed) {
+      toast(TXT.noPausedDownload)
+      return
+    }
+    saveTasks()
+    updateNavBadge()
+    renderTasksView()
+    pumpQueue()
+  }
+
+  const redownloadTask = (id) => {
+    const t = taskById.get(id)
+    if (!t) return false
+    if (t.status === 'downloading') cancelExtTask(id)
+    runningTasks.delete(id)
+    t.status = 'queued'
+    t.progress = 0
+    t.received = 0
+    t.total = 0
+    t.quality = ''
+    t.path = ''
+    t.fileName = ''
+    t.size = 0
+    t.error = ''
+    t.finishedTs = 0
+    pendingQueue.push(id)
+    saveTasks()
+    updateNavBadge()
+    updateTaskRow(t)
+    if (t.groupId) updateGroupHeader(t.groupId, true)
+    updateSummary()
+    pumpQueue()
+    return true
+  }
+
+  const clearDoneTasks = () => {
+    tasks = tasks.filter((t) => t.status !== 'done')
+    rebuildTaskIndex()
+    saveTasks()
+    updateNavBadge()
+    renderTasksView()
+  }
+
+  const clearAllTasks = () => {
+    const runningIds = Array.from(runningTasks.keys())
+    runningTasks.clear()
+    pendingQueue.length = 0
+    for (const id of runningIds) cancelExtTask(id)
+    tasks = []
+    taskById.clear()
+    taskInfos.clear()
+    saveTasks()
+    updateNavBadge()
+    renderTasksView()
+  }
+
+  const enqueueDownloads = (infos, quality, dir, meta) => {
     const list = (infos || []).filter((it) => it && typeof it.name === 'string')
     if (!list.length) return 0
     const now = Date.now()
+    const groupName = meta && meta.groupName ? String(meta.groupName) : ''
+    const groupKind = groupName ? String(meta.groupKind || 'batch') : ''
+    const groupId = groupName ? 'g' + now.toString(36) + '-' + Math.random().toString(36).slice(2, 6) : ''
     const fresh = []
+    const ids = []
     for (const info of list) {
       const id = 'alx' + now.toString(36) + '-' + (++taskSeq).toString(36) + '-' + Math.random().toString(36).slice(2, 6)
+      ids.push(id)
       fresh.push({
         id,
         name: info.name,
@@ -1171,15 +1708,20 @@ const pickFolder = async (defaultPath, title) => {
         error: '',
         ts: now,
         finishedTs: 0,
+        groupId,
+        groupName,
+        groupKind,
+        info: compactInfo(info),
       })
-      taskInfos.set(id, info)
-      queue.push(id)
     }
     tasks = [...fresh, ...tasks].slice(0, MAX_TASKS)
+    rebuildTaskIndex()
+    for (const id of ids) pendingQueue.push(id)
     saveTasks()
     updateNavBadge()
+    updateSummary()
     renderTasksView()
-    void pumpQueue()
+    pumpQueue()
     return fresh.length
   }
 
@@ -1285,8 +1827,11 @@ const pickFolder = async (defaultPath, title) => {
     label.className = 'alx-dl-label'
     label.textContent = TXT.batchQualityHint
 
+    const d = new Date()
+    const pad2 = (n) => String(n).padStart(2, '0')
+    const batchGroupName = playlistName || TXT.groupBatch + ' ' + pad2(d.getMonth() + 1) + '-' + pad2(d.getDate()) + ' ' + pad2(d.getHours()) + ':' + pad2(d.getMinutes())
     const chooseQuality = (quality) => {
-      enqueueDownloads(infos, quality, batchDir)
+      enqueueDownloads(infos, quality, batchDir, { groupName: batchGroupName, groupKind: playlistName ? 'playlist' : 'batch' })
       closeDialog()
       if (batchMode) exitBatchMode()
       toast(fmt(TXT.batchQueued, { n: total }))
@@ -1433,7 +1978,9 @@ const pickFolder = async (defaultPath, title) => {
   const boot = () => {
     hookIpc()
     tasks = loadTasks()
+    rebuildTaskIndex()
     saveTasks()
+    void loadConcurrency()
     ensureNavItem()
     scanRows()
     window.addEventListener('hashchange', () => {
@@ -1448,6 +1995,12 @@ const pickFolder = async (defaultPath, title) => {
         const target = e.target
         if (!(target instanceof Element)) return
         if (target.closest('.alx-dl-view') || target.closest('.alx-dl-navitem')) return
+        if (target.closest('#app-right > .toolbar button[aria-label="返回"]')) {
+          e.preventDefault()
+          e.stopPropagation()
+          closeDownloadsView()
+          return
+        }
         if (target.closest('.aside')) {
           closeDownloadsView()
           return

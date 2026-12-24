@@ -51,6 +51,15 @@ const config: ExtensionConfig = {
         default: '{name} - {singer}',
       },
       {
+        field: 'maxConcurrentDownloads',
+        name: '{settings.maxConcurrentDownloads}',
+        description: '{settings.maxConcurrentDownloadsDescription}',
+        type: 'selection',
+        default: '2',
+        enum: ['1', '2', '3'],
+        enumName: ['{settings.concurrent1}', '{settings.concurrent2}', '{settings.concurrent3}'],
+      },
+      {
         field: 'enabledScripts',
         name: '{settings.enabledScripts}',
         description: '{settings.enabledScriptsDescription}',
@@ -107,6 +116,12 @@ const config: ExtensionConfig = {
         command: 'downloadProgress',
         name: '{command.downloadProgressName}',
         description: '{command.downloadProgressDescription}',
+        hidden: true,
+      },
+      {
+        command: 'cancelDownload',
+        name: '{command.cancelDownloadName}',
+        description: '{command.cancelDownloadDescription}',
         hidden: true,
       },
     ],

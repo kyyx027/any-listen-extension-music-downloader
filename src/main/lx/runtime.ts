@@ -189,6 +189,29 @@ export const destroyAllScripts = async () => {
   }
 }
 
+export const probeScript = async (scriptId: string, musicInfo: AnyListen_API.MusicInfoOnline, type: string) => {
+  const script = scripts.find((s) => s.id === scriptId)
+  if (!script) return { ok: false, skipped: true, error: '' }
+  const qualities = script.sources?.[musicInfo.meta.source]
+  if (!qualities || !qualities.length) return { ok: true, skipped: true, error: '' }
+  let targetType = type
+  if (!qualities.includes(targetType)) {
+    const idx = QUALITY_ORDER.indexOf(type as AnyListen_API.Quality)
+    targetType = ''
+    for (let i = idx; i >= 0; i--) {
+      if (qualities.includes(QUALITY_ORDER[i])) {
+        targetType = QUALITY_ORDER[i]
+        break
+      }
+    }
+    if (!targetType) targetType = qualities[0]
+  }
+  const url = await script.getMusicUrl(toLXMusicInfo(musicInfo), targetType as AnyListen_API.Quality)
+  if (typeof url !== 'string' || !/^https?:\/\//.test(url)) throw new Error('Invalid url')
+  await verifyUrl(url)
+  return { ok: true, skipped: false, error: '', quality: targetType }
+}
+
 export const getScriptsStatus = () => {
   return scripts.map((s) => ({
     name: s.info.name || s.info.fileName,

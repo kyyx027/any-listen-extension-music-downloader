@@ -1,6 +1,6 @@
 import { addScript } from './lx/sourceManage'
 import { invalidateScripts } from './lx/manager'
-import { app, console, request, t } from './shared/hostAPI'
+import { app, configuration, console, request, t } from './shared/hostAPI'
 
 const notify = (message: string) => {
   void app.showMessage(message, { modal: false }).catch(() => {})
@@ -19,8 +19,13 @@ const showError = async (message: string) => {
 }
 
 const getFileNameFromPath = (path: string) => {
-  const index = path.lastIndexOf('/')
+  const index = Math.max(path.lastIndexOf('/'), path.lastIndexOf('\\'))
   return index > -1 ? path.substring(index + 1) : path
+}
+
+const getDirFromPath = (path: string) => {
+  const index = Math.max(path.lastIndexOf('/'), path.lastIndexOf('\\'))
+  return index > 0 ? path.substring(0, index) : ''
 }
 
 const getFileNameFromUrl = (url: string) => {
@@ -31,23 +36,44 @@ const getFileNameFromUrl = (url: string) => {
 }
 
 export const addLocalSourceCommand = async () => {
-  const paths = await app.showOpenDialog({
+  const [lastDir] = await configuration.getConfigs<[string | undefined]>(['lastSourceDir'])
+  const options: Parameters<typeof app.showOpenDialog>[0] & { defaultPath?: string } = {
     title: t('dialog.addLocalTitle'),
     openLabel: t('dialog.openLabel'),
     canSelectFiles: true,
-  })
-  if (!paths.length) return
-  const path = paths[0]
-  const fileName = getFileNameFromPath(path)
-  try {
-    const script = await app.readOpenDialogFile(path, 'utf-8')
-    const info = await addScript(fileName, script)
-    invalidateScripts()
-    notify(t('toast.scriptAdded', { name: info.name || fileName }))
-  } catch (error) {
-    console.error(error)
-    await showError(t('error.addLocalSourceFailed', { name: fileName, message: (error as Error).message }))
+    canSelectMany: true,
+    filters: { 'LX 音源脚本': ['js'] },
   }
+  if (typeof lastDir === 'string' && lastDir.trim()) options.defaultPath = lastDir.trim()
+  const paths = await app.showOpenDialog(options)
+  if (!paths.length) return
+  const lastSelectedDir = getDirFromPath(paths[0])
+  if (lastSelectedDir) {
+    await configuration.setConfigs({ lastSourceDir: lastSelectedDir }).catch(() => {})
+  }
+  let okCount = 0
+  const addedNames: string[] = []
+  const failures: string[] = []
+  for (const path of paths) {
+    const fileName = getFileNameFromPath(path)
+    try {
+      const script = await app.readOpenDialogFile(path, 'utf-8')
+      const info = await addScript(fileName, script)
+      okCount++
+      addedNames.push(info.name || fileName)
+    } catch (error) {
+      console.error(error)
+      failures.push(t('error.addLocalSourceFailed', { name: fileName, message: (error as Error).message }))
+    }
+  }
+  if (okCount) invalidateScripts()
+  if (!failures.length) {
+    notify(t('toast.sourcesAdded', { count: okCount, names: addedNames.slice(0, 3).join('、') + (addedNames.length > 3 ? ' 等' : '') }))
+    return
+  }
+  const body = [t('toast.sourcesImportSummary', { ok: okCount, fail: failures.length }), ...failures.slice(0, 15)]
+  if (failures.length > 15) body.push(t('result.batchMoreLines', { count: failures.length - 15 }))
+  await showError(body.join('\n'))
 }
 
 export const addRemoteSourceCommand = async () => {

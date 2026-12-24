@@ -44,13 +44,49 @@ const parseScript = async (fileName: string, scriptRaw: string): Promise<LXScrip
   const md5 = await crypto.md5(scriptRaw.trim())
   scriptInfo.name ||= fileName
   const desc = `${scriptInfo.version ? `${scriptInfo.version.startsWith('v') ? '' : 'v'}${scriptInfo.version}` : ''}${scriptInfo.author ? `@${scriptInfo.author}` : ''}`
+  const fileDesc = `${desc ? `[${desc}]` : ''}${scriptInfo.description ? ` ${scriptInfo.description}` : ''}`.trim()
   return {
     id: md5,
     ...scriptInfo,
     allowShowUpdateAlert: true,
     fileName,
-    fileDesc: `${desc ? `[${desc}]` : ''}${scriptInfo.description ? ` ${scriptInfo.description}` : ''}`.trim(),
+    fileDesc,
+    baseDesc: fileDesc,
   }
+}
+
+const stripHealthMark = (desc: string) => desc.replace(/^❗\s*不可用：[^·]*·\s*/, '').replace(/^❗\s*/, '').trim()
+
+export const getScriptBaseDesc = (info: LXScriptInfoFull) => info.baseDesc ?? stripHealthMark(info.fileDesc || '')
+
+export const updateScriptHealth = async (results: Record<string, { ok: boolean; error?: string; skipped?: boolean }>) => {
+  const infos = await getScriptInfos()
+  let changed = false
+  const next = infos.map((info) => {
+    const result = results[info.id]
+    const baseDesc = getScriptBaseDesc(info)
+    if (!result || result.skipped) {
+      const fileDesc = result?.ok ? baseDesc : info.fileDesc
+      if (fileDesc !== info.fileDesc || baseDesc !== info.baseDesc) {
+        changed = true
+        return { ...info, baseDesc, fileDesc }
+      }
+      return info
+    }
+    if (result.ok) {
+      const fileDesc = baseDesc
+      if (info.health === 'ok' && info.healthError === '' && info.fileDesc === fileDesc) return info
+      changed = true
+      return { ...info, baseDesc, fileDesc, health: 'ok' as const, healthError: '' }
+    }
+    const reason = (result.error || 'unknown error').split('\n')[0].slice(0, 80)
+    const fileDesc = `❗ 不可用：${reason}${baseDesc ? ` · ${baseDesc}` : ''}`
+    if (info.health === 'bad' && info.healthError === reason && info.fileDesc === fileDesc) return info
+    changed = true
+    return { ...info, baseDesc, fileDesc, health: 'bad' as const, healthError: reason }
+  })
+  if (changed) await configuration.setConfigs({ importedScriptSources: next })
+  return next
 }
 
 export const getScriptInfos = async (): Promise<LXScriptInfoFull[]> => {

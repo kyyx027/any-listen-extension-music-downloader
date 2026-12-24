@@ -1,4 +1,4 @@
-import { request } from './hostAPI'
+import { request, t } from './hostAPI'
 import { USER_AGENT } from './constants'
 
 export const sleep = (ms: number) =>
@@ -17,6 +17,21 @@ export const verifyUrl = async (url: string, timeout = 15_000) => {
   })
   if (!resp.statusCode || resp.statusCode < 200 || resp.statusCode >= 300) {
     throw new Error(`verify url failed: [${resp.statusCode ?? 'unknown'}] ${url.slice(0, 120)}`)
+  }
+  const headers = (resp.headers ?? {}) as Record<string, unknown>
+  const contentType = String(headers['content-type'] ?? headers['Content-Type'] ?? '').toLowerCase()
+  const raw = resp.raw
+  let head = ''
+  if (raw && raw.length) {
+    head = Array.from(raw.subarray(0, 16))
+      .map((b) => String.fromCharCode(b))
+      .join('')
+      .trim()
+      .toLowerCase()
+  }
+  const looksMarkup = head.startsWith('<!doc') || head.startsWith('<html') || head.startsWith('<?xml') || head.startsWith('{') || head.startsWith('[')
+  if (contentType.includes('json') || contentType.includes('html') || contentType.includes('xml') || contentType.startsWith('text/') || looksMarkup) {
+    throw new Error(t('error.invalidAudioResponse', { message: contentType.split(';')[0].trim() || 'text/html' }))
   }
   return resp.history[resp.history.length - 1] ?? url
 }

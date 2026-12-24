@@ -21,6 +21,9 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url))
 const ASSETS = path.join(__dirname, 'assets')
 const DEFAULT_APP_DIR = 'D:\\ruanjian\\lxmusic\\anylisten\\any-listen'
 const MARKER = '/*alx:download-dir*/'
+const ISOLATE_MARKER = '/*alx:isolate-limit*/'
+const ISOLATE_OLD = 'const MAX_ISOLATE_CONTEXTS = 5;'
+const ISOLATE_NEW = 'const MAX_ISOLATE_CONTEXTS = 20; ' + ISOLATE_MARKER
 const HTML_TAG = '<!--alx-dl-->'
 const WORKER_REL = 'dist/electron/extension-service.worker.js'
 const VIEW_DIR_REL = 'dist/view-main'
@@ -67,6 +70,7 @@ const getState = () => {
   return {
     htmlPatched: html.includes(HTML_TAG),
     workerPatched: worker.includes(MARKER),
+    isolatePatched: worker.includes(ISOLATE_MARKER),
     workerFound: worker.length > 0,
   }
 }
@@ -88,12 +92,44 @@ const PATCH_WRITE_NEW = [
   PATCH_WRITE_OLD,
 ].join('\n')
 
+// 让扩展的 app.showOpenDialog 支持 defaultPath（记住上次导入音源的目录）
+const OPEN_BOX_MARKER = '/*alx:open-default-path*/'
+const OPEN_BOX_OLD = 's=await Sl({title:`${n.title} (${i})`,filters:o,properties:a})'
+const OPEN_BOX_NEW = 's=await Sl({' + OPEN_BOX_MARKER + 'title:`${n.title} (${i})`,defaultPath:n.defaultPath||void 0,filters:o,properties:a})'
+
 const countOccurrences = (text, sub) => text.split(sub).length - 1
 
 const patchWorker = (worker) => {
   if (countOccurrences(worker, PATCH_LINE_HEAD_OLD) !== 1) throw new Error('扩展服务代码结构与当前 Any Listen 版本不匹配（writeSaveBoxFile）')
   if (countOccurrences(worker, PATCH_WRITE_OLD) !== 1) throw new Error('扩展服务代码结构与当前 Any Listen 版本不匹配（writeFile）')
-  return worker.replace(PATCH_LINE_HEAD_OLD, PATCH_LINE_HEAD_NEW).replace(PATCH_WRITE_OLD, PATCH_WRITE_NEW)
+  let next = worker.replace(PATCH_LINE_HEAD_OLD, PATCH_LINE_HEAD_NEW).replace(PATCH_WRITE_OLD, PATCH_WRITE_NEW)
+  if (!next.includes(ISOLATE_MARKER)) {
+    if (countOccurrences(next, ISOLATE_OLD) !== 1) throw new Error('扩展服务代码结构与当前 Any Listen 版本不匹配（MAX_ISOLATE_CONTEXTS）')
+    next = next.replace(ISOLATE_OLD, ISOLATE_NEW)
+  }
+  return next
+}
+
+const patchViewMainOpenDialog = async (viewDir) => {
+  const names = (await fsp.readdir(viewDir)).filter((name) => name.endsWith('.js'))
+  let found = 0
+  let patched = 0
+  for (const name of names) {
+    const file = path.join(viewDir, name)
+    let text = await fsp.readFile(file, 'utf8')
+    if (text.includes(OPEN_BOX_MARKER)) {
+      found++
+      patched++
+      continue
+    }
+    if (!text.includes(OPEN_BOX_OLD)) continue
+    found++
+    text = text.replace(OPEN_BOX_OLD, OPEN_BOX_NEW)
+    await fsp.writeFile(file, text, 'utf8')
+    patched++
+  }
+  if (!found) throw new Error('未找到扩展打开对话框代码，无法注入“记住上次音源目录”补丁（Any Listen 版本可能已变化）')
+  return patched
 }
 
 const apply = async () => {
@@ -103,7 +139,7 @@ const apply = async () => {
   }
 
   const state = getState()
-  if (state.htmlPatched && state.workerPatched) {
+  if (state.htmlPatched && state.workerPatched && state.isolatePatched) {
     console.log('补丁已存在，从原始备份重新写入补丁和界面资源…')
     if (!fs.existsSync(backupPath)) fail(`找不到原始备份 ${backupPath}，无法刷新补丁`)
   } else if (!state.htmlPatched && fs.existsSync(backupPath)) {
@@ -131,9 +167,10 @@ const apply = async () => {
 
     const workerPath = path.join(workDir, WORKER_REL)
     const worker = await fsp.readFile(workerPath, 'utf8')
-    if (!worker.includes(MARKER)) {
+    if (!worker.includes(MARKER) || !worker.includes(ISOLATE_MARKER)) {
       await fsp.writeFile(workerPath, patchWorker(worker), 'utf8')
     }
+    await patchViewMainOpenDialog(viewDir)
 
     const outAsar = asarPath + '.alx-new'
     await asar.createPackage(workDir, outAsar)
@@ -169,6 +206,7 @@ const check = () => {
   console.log('应用目录：', appDir)
   console.log('界面注入：', state.htmlPatched ? '已打补丁' : '未打补丁')
   console.log('目录写入补丁：', state.workerPatched ? '已打补丁' : '未打补丁')
+  console.log('音源上下文上限：', state.isolatePatched ? '已提升到 20' : '未打补丁（仍为 5）')
   console.log('界面资源同步：', state.htmlPatched ? (assetsSynced() ? '一致' : '已过期，重新运行本脚本刷新') : '-')
   console.log('原始备份：', fs.existsSync(backupPath) ? backupPath : '无')
   console.log('进程状态：', isAppRunning() ? 'Any Listen 正在运行' : 'Any Listen 未运行')

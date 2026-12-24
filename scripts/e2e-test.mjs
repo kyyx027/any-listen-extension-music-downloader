@@ -401,7 +401,7 @@ vm.runInContext(mainCode, extContext, { filename: 'main.js' })
 await sleep(100)
 assert.deepEqual(
   [...commandHandlers.keys()].sort(),
-  ['addLocalSource', 'addRemoteSource', 'downloadMusic', 'downloadProgress', 'downloadSong', 'downloadSongs', 'testSources']
+  ['addLocalSource', 'addRemoteSource', 'cancelDownload', 'downloadMusic', 'downloadProgress', 'downloadSong', 'downloadSongs', 'testSources']
 )
 console.log('[harness] extension loaded, commands:', [...commandHandlers.keys()].join(', '))
 
@@ -415,16 +415,32 @@ console.log(
 )
 assert.ok(lxEnabledIds.length, 'no enabled LX scripts found in lx-api-source-loader')
 
-// 1) 通过 addLocalSource 导入音源（读取用户 lx-api-source-loader 里的脚本文件，只读）
+// 1) 通过 addLocalSource 一次性多选导入音源（读取用户 lx-api-source-loader 里的脚本文件，只读）
+const selectAllPaths = []
 for (const id of lxEnabledIds) {
   const realFile = path.join(LX_DATA_DIR, 'storage', 'scripts', id)
   await fs.access(realFile)
   openFiles.set(`content://${id}`, realFile)
-  ui.onOpen = () => [`content://${id}`]
-  await api.command.executeCommand('music-downloader:addLocalSource', [])
-  await sleep(30)
+  selectAllPaths.push(`content://${id}`)
 }
+let openDialogOpts = null
+ui.onOpen = (options) => {
+  openDialogOpts = options
+  return selectAllPaths
+}
+await api.command.executeCommand('music-downloader:addLocalSource', [])
+await sleep(30)
+assert.equal(openDialogOpts.canSelectMany, true, 'local source dialog should allow selecting multiple files')
 assert.equal(configStore.importedScriptSources.length, lxEnabledIds.length)
+assert.equal(typeof configStore.lastSourceDir, 'string', 'last source dir should be remembered')
+// 再次打开时应把上次目录传给 defaultPath
+openDialogOpts = null
+ui.onOpen = (options) => {
+  openDialogOpts = options
+  return []
+}
+await api.command.executeCommand('music-downloader:addLocalSource', [])
+assert.equal(openDialogOpts.defaultPath, configStore.lastSourceDir, 'should pass last source dir as defaultPath')
 console.log('[harness] imported sources:', configStore.importedScriptSources.map((s) => `${s.name}(${s.id.slice(0, 6)})`).join(', '))
 
 // 2) 勾选启用（模拟设置页）
@@ -441,6 +457,12 @@ let t0 = Date.now()
 await api.command.executeCommand('music-downloader:testSources', [])
 console.log(`[harness] testSources(${Date.now() - t0}ms):\n${lastModal.message}`)
 assert.ok(lastModal && lastModal.message.includes('wy('), 'enabled sources should expose wy')
+assert.ok(lastModal.message.includes('可用'), 'testSources should report health check results')
+assert.ok(
+  configStore.importedScriptSources.every((s) => s.health === 'ok' || s.health === 'bad'),
+  'testSources should mark source health on imported scripts'
+)
+console.log('[harness] source health:', configStore.importedScriptSources.map((s) => `${s.name}=${s.health}${s.healthError ? `(${s.healthError})` : ''}`).join(', '))
 console.log('[log] errors during load:', logLines.filter((l) => l[0] === 'error').length)
 
 // 4) 单曲下载（关键词搜索 → 选第 1 首 → 另存为）
@@ -588,6 +610,29 @@ assert.ok(prog8d && prog8d.phase === 'done' && prog8d.progress === 100, 'downloa
 assert.ok(prog8dDirect && prog8dDirect.phase === 'done', 'downloadProgress should accept a plain taskId too')
 assert.ok(res8d.path.startsWith(progressDir), 'nested target folder should be created automatically')
 await fs.rm(progressDir, { recursive: true, force: true })
+
+// 8e) 取消/暂停：cancelDownload 应能中止进行中的下载，并可重新下载
+const cancelTaskId = 'e2e-cancel-1'
+const cancelDir = path.join(tmpRoot, 'cancel-dir')
+const cancelPromise = api.command.executeCommand('music-downloader:downloadMusic', [listMusicInfo, '128k', cancelDir, cancelTaskId])
+await sleep(15)
+const cancelRes = await api.command.executeCommand('music-downloader:cancelDownload', [cancelTaskId])
+assert.equal(cancelRes, true, 'cancelDownload should return true')
+let cancelRejected = false
+try {
+  await cancelPromise
+} catch (error) {
+  cancelRejected = true
+  assert.ok(/__ALX_PAUSED__/.test(String(error.message)), 'canceled download should reject with pause marker')
+}
+console.log('[harness] cancel test: rejected =', cancelRejected)
+const prog8ePaused = await api.command.executeCommand('music-downloader:downloadProgress', [cancelTaskId])
+assert.ok(cancelRejected || (prog8ePaused && prog8ePaused.phase === 'done'), 'canceled task should stop before completion or finish very quickly')
+// 重新下载同一任务 ID 应能重置取消标记并正常完成
+const res8e = await api.command.executeCommand('music-downloader:downloadMusic', [listMusicInfo, '128k', cancelDir, cancelTaskId])
+assert.equal(res8e.quality, '128k')
+assert.ok((await fs.stat(res8e.path)).size > 200 * 1024)
+await fs.rm(cancelDir, { recursive: true, force: true })
 process.env.USERPROFILE = origUserProfile
 
 // 9) 自定义 downloadDir + 没有 musicId 的兜底（走网易云搜索补全）

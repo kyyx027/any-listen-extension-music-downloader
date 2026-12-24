@@ -1,6 +1,6 @@
 {
   "name": "any-listen-extension-music-downloader",
-  "version": "0.3.0",
+  "version": "0.4.2",
   "description": "Any Listen 音乐下载器扩展：解析 LX 音源链接并下载歌曲",
   "license": "Apache-2.0",
   "author": "kyyx027",

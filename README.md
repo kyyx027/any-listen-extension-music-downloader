@@ -3,13 +3,13 @@
 给 [Any Listen](https://github.com/any-listen/any-listen) 加上下载歌曲的能力：歌曲列表单曲下载、歌单整单下载、批量勾选下载、后台下载队列与左侧栏「下载列表」、默认下载目录、按最高音质自动降级。可随时安装、停用、卸载，不依赖洛雪音乐本体。
 
 - 扩展 ID：`music-downloader`
-- 版本：0.3.0
+- 版本：0.4.2
 - 适配引擎：Any Listen 1.3.1+（0.11.x）
-- 安装包：`build/music-downloader_v0.3.0.alix`（在 Releases 下载，或本地 `npm run build` 生成）
+- 安装包：`build/music-downloader_v0.4.2.alix`（在 Releases 下载，或本地 `npm run build` 生成）
 
 ## 安装
 
-1. 下载 `music-downloader_v*.alix`（Releases 里）或本地构建后的 `build/music-downloader_v0.2.1.alix`
+1. 下载 `music-downloader_v*.alix`（Releases 里）或本地构建后的 `build/music-downloader_v0.4.2.alix`
 2. Any Listen → 扩展页 → 右上角「从 ALIX 安装…」，选中该文件（已装旧版直接覆盖安装）
 3. 安装后启用，首次使用需按「导入音源」一节导入至少一个支持网易云（wy）的 LX 音源脚本
 
@@ -21,7 +21,8 @@ Any Listen 的扩展 API 不能往歌曲列表里加按钮，所以给 `resource
 
 - 每首歌的爱心图标旁边加一个下载图标
 - 下载改为后台队列，不再弹阻塞窗口，点完音质窗口立即关闭，可继续操作其他页面
-- 左侧栏新增「下载列表」入口（带进行中数量角标）：记录每条歌曲的 排队中 / 正在下载 / 已完成 / 下载失败 状态与进度条，可清除已完成或清空列表；记录持久保存，重启后未完成任务标记为「已中断」
+- 左侧栏新增「下载列表」入口（带进行中数量角标）：记录每条歌曲的 排队中 / 正在下载 / 已暂停 / 已完成 / 下载失败 状态与进度条，可清除已完成或清空列表；记录持久保存，重启后未完成任务标记为「已中断」
+- 下载列表支持并发数选择（1～3 个同时下载）、单个任务暂停 / 继续 / 重新下载，以及「全部暂停 / 全部开始」；批量下载和歌单整单下载会自动按歌单/批次分组，组头显示完成/进行中/暂停/失败统计，可折叠展开子歌曲列表，歌曲很多时按 200 首分页加载
 - 歌单页顶部（播放全部/随机播放旁边）新增「下载歌单」按钮，可整单加入下载队列
 - 歌单页的「下载歌单」以及歌单内勾选「批量下载」时，选定文件夹后会自动追加歌单同名子文件夹（例如选 `D:\x` 下载歌单「深空当铺」，歌曲落在 `D:\x\深空当铺\`）；弹窗会提示将保存到的歌单文件夹，也可点「更改…」换路径并保留该子目录
 - 列表顶部工具栏（播放全部/随机播放那一排）加「批量下载」按钮：进入勾选模式后每行左侧出现复选框，底部浮条显示「已选 N 首 / 全选 / 开始下载 / 退出」（全选针对整个列表，含未滚动到的歌曲）；点「开始下载」先弹文件夹选择框（默认定位到当前默认下载目录，本次选择的文件夹只用于这批任务，不改扩展设置）；确认后弹音质窗口，选「最高音质」（如无损 FLAC），某首歌没有该音质时自动降到下一等级，每个音质选项同时显示整批预计占用空间（如 `≈2.4GB`，按歌曲各音质体积汇总，缺体积信息时按常见歌曲体积估算）；选好音质后任务进入后台队列，可在「下载列表」查看进度与逐首结果
@@ -38,7 +39,7 @@ node app-patch/apply-patch.mjs --revert   # 还原成原版 app.asar
 ```
 
 - 原版备份在 `resources/app.asar.alx-bak`；默认安装目录是 `D:\ruanjian\lxmusic\anylisten\any-listen`，装在其他位置请加 `--app="你的 any-listen 目录"`。脚本依赖 `@electron/asar`（已在 devDependencies，先 `npm install`）。
-- 补丁做两件事：`dist/view-main/index.html` 注入 `alx-dl.js` / `alx-dl.css`；`dist/electron/extension-service.worker.js` 的 `writeSaveBoxFile` 允许直接写绝对路径（支持 `~` 和 `%USERPROFILE%` 这类环境变量）并自动建目录。
+- 补丁做三件事：`dist/view-main/index.html` 注入 `alx-dl.js` / `alx-dl.css`；`dist/electron/extension-service.worker.js` 的 `writeSaveBoxFile` 允许直接写绝对路径（支持 `~` 和 `%USERPROFILE%` 这类环境变量）并自动建目录；把扩展的隔离上下文上限从 5 提升到 20（可同时加载/检测最多 20 个 LX 音源）。
 - **Any Listen 升级后会覆盖 `app.asar`，列表按钮会消失，重新运行一次 `apply-patch.mjs` 即可**（扩展本身和配置不受影响）。
 
 ## 设置
@@ -49,6 +50,7 @@ node app-patch/apply-patch.mjs --revert   # 还原成原版 app.asar
 | 下载音质 | 扩展设置页按钮用的音质，`flac24bit` / `flac` / `320k` / `128k`，默认 320k。脚本不支持时自动降级并在已启用脚本间轮换 |
 | 文件名格式 | 默认 `{name} - {singer}`，可用 `{album}` |
 | 启用脚本 | 勾选参与下载的音源 |
+| 同时下载数 | 1 / 2 / 3 个并发任务，默认 2；也可在下载列表顶部直接切换 |
 
 ## 使用
 
@@ -65,11 +67,11 @@ node app-patch/apply-patch.mjs --revert   # 还原成原版 app.asar
 
 下载直链来自 LX 音源脚本，扩展需要自己加载一份（不读取 lx-api-source-loader 的目录）。
 
-- **导入本地音源…**：选 .js 音源脚本。已有 lx-api-source-loader 脚本的可以直接去
+- **导入本地音源…**：支持一次多选多个 .js 音源脚本，并记住上次选择的目录（下次打开直接定位到上次目录）。已有 lx-api-source-loader 脚本的可以直接去
   `%APPDATA%\any-listen\AnyListenDatas\extension\datas\lx-api-source-loader\storage\scripts\`
   全选无扩展名文件导入。
 - **导入在线音源…**：粘贴脚本的 http/https 直链，扩展下载后导入。
-- **查看音源状态**：检查哪些脚本加载成功、支持哪些平台/音质。
+- **检测音源状态**：检查哪些脚本加载成功、支持哪些平台/音质，并实际取链探测可用性；不可用的音源会在列表名称前标红显示 `❗ 不可用：原因 · 原描述`（例如 `❗ 不可用：检测超时（30 秒） · ...`），可用后自动恢复为原描述。
 
 至少启用一个支持网易云（wy）的音源才能下载。
 
@@ -85,7 +87,7 @@ node app-patch/apply-patch.mjs --revert   # 还原成原版 app.asar
 
 ```bash
 npm install
-npm run build                 # 产出 dist/ 和 build/music-downloader_v0.3.0.alix
+npm run build                 # 产出 dist/ 和 build/music-downloader_v0.4.2.alix
 node scripts/e2e-test.mjs     # Node 端全流程验证（真实加载本机 LX 音源、真下载、写文件）
 ```
 

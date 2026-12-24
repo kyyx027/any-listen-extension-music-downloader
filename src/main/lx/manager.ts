@@ -3,8 +3,9 @@ import { getScriptInfos, getScript, checkFiles } from './sourceManage'
 import { destroyAllScripts, loadScript, updateEnabledSourceLogout } from './runtime'
 
 let currentSignature: string | null = null
+let currentSourceSignature: string | null = null
 let currentTask: Promise<void> | null = null
-let loadFailures: Array<{ name: string; message: string }> = []
+let loadFailures: Array<{ id: string; name: string; message: string }> = []
 
 interface ExtensionConfigs {
   enabledScripts?: string[]
@@ -28,24 +29,35 @@ export const getEnabledScriptIds = async (): Promise<string[]> => {
   return Array.isArray(enabledScripts) ? enabledScripts : []
 }
 
+const getSourceSignature = (enabledIds: string[], infos: LXScriptInfoFull[]) =>
+  enabledIds
+    .map((id) => {
+      const info = infos.find((item) => item.id === id)
+      return info ? `${id}:${info.fileName}` : `${id}:missing`
+    })
+    .join('|')
+
 export const invalidateScripts = () => {
   currentSignature = null
+  currentSourceSignature = null
 }
 
 export const ensureScriptsLoaded = async (): Promise<void> => {
   const enabledIds = await getEnabledScriptIds()
+  const configs = await getConfigs()
+  const infos = configs.importedScriptSources ?? []
   const signature = enabledIds.join('|')
-  if (currentSignature === signature) {
+  const sourceSignature = getSourceSignature(enabledIds, infos)
+  if (currentSignature === signature && currentSourceSignature === sourceSignature) {
     if (currentTask) await currentTask
     return
   }
   currentSignature = signature
+  currentSourceSignature = sourceSignature
   const task = (async () => {
     await destroyAllScripts()
     loadFailures = []
     if (!enabledIds.length) return
-    const configs = await getConfigs()
-    const infos = configs.importedScriptSources ?? []
     for (const id of enabledIds) {
       const info = infos.find((item) => item.id === id)
       if (!info) continue
@@ -56,7 +68,7 @@ export const ensureScriptsLoaded = async (): Promise<void> => {
         await loadScript(id, info, script, !!configs.enabledSourceLogout)
       } catch (error) {
         const message = (error as Error).message
-        loadFailures.push({ name, message })
+        loadFailures.push({ id, name, message })
         console.error(`[${name}] ${message}`)
       }
     }
@@ -83,6 +95,7 @@ export const handleConfigChanged = async (keys: string[]): Promise<void> => {
   if (keys.includes('importedScriptSources')) {
     const infos = await getScriptInfos()
     await checkFiles(infos)
-    invalidateScripts()
+    const enabledIds = await getEnabledScriptIds()
+    if (currentSourceSignature !== getSourceSignature(enabledIds, infos)) invalidateScripts()
   }
 }

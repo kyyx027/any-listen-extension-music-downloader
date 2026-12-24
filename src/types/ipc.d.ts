@@ -11,6 +11,9 @@ declare global {
     allowShowUpdateAlert: boolean
     fileName: string
     fileDesc: string
+    baseDesc?: string
+    health?: 'ok' | 'bad'
+    healthError?: string
   }
 
   interface IPCIsolateObject {
